@@ -123,7 +123,7 @@ export const PAGES = [
     description: "Gratis trappräknare: räkna ut antal steg, steghöjd och stegdjup. Raka trappor, vinkeltrappor, U-trappor med vilplan eller svängda steg och spiraltrappor – med ritningar, 3D-modell, kaplista och DXF.",
     name: "Trappräknare",
     langName: "Svenska",
-    uiNote: "Kalkylatorn har engelskt eller norskt gränssnitt.",
+    uiNote: "",
     sections: [
       {
         h: "Gratis trappräknare",
@@ -166,7 +166,7 @@ export const PAGES = [
     description: "Gratis trappeberegner: beregn antal trin, stigning og grund efter BR18. Lige trapper, kvart- og halvsvingstrapper med repos eller svungne trin og spindeltrapper – med tegninger, 3D-model, skæreliste og DXF.",
     name: "Trappeberegner",
     langName: "Dansk",
-    uiNote: "Beregneren har engelsk eller norsk brugerflade.",
+    uiNote: "",
     sections: [
       {
         h: "Gratis trappeberegner",
@@ -181,7 +181,7 @@ export const PAGES = [
           "Mål etagehøjden fra færdigt gulv til færdigt gulv.",
           "Mål hvor meget plads trappen må fylde.",
           "Vælg trappetype og regelsættet \"Danmark · BR18\". Beregneren vælger antal trin og viser stigning, grund og hældning.",
-          "Åbn bygge-listen for skæreliste, vangeopstilling og skabeloner til svungne trin.",
+          "Åbn byggelisten for skæreliste, vangeopstilling og skabeloner til svungne trin.",
         ],
       },
       {
@@ -211,7 +211,7 @@ export const PAGES = [
     description: "Kostenloser Treppenrechner: Anzahl der Stufen, Steigung und Auftritt berechnen, geprüft nach DIN 18065. Gerade Treppen, Podesttreppen, gewendelte Treppen und Spindeltreppen – mit Zeichnungen, 3D-Modell, Zuschnittliste und DXF.",
     name: "Treppenrechner",
     langName: "Deutsch",
-    uiNote: "Der Rechner hat eine englische oder norwegische Oberfläche.",
+    uiNote: "",
     sections: [
       {
         h: "Kostenloser Treppenrechner",
@@ -225,7 +225,7 @@ export const PAGES = [
         list: [
           "Geschosshöhe von Fertigfußboden zu Fertigfußboden messen.",
           "Den verfügbaren Platz für die Treppe (Lauflänge) messen.",
-          "Treppenart und das Regelwerk \"DIN 18065\" wählen. Der Rechner wählt die Stufenzahl und zeigt Steigung, Auftritt, Neigung und Schrittmaß.",
+          "Treppenart und die Vorschrift \"DIN 18065\" wählen. Der Rechner wählt die Stufenzahl und zeigt Steigung, Auftritt, Neigung und Schrittmaß.",
           "Die Bauliste öffnen: Zuschnittliste, Wangenanriss und Schablonen für verzogene Stufen.",
         ],
       },

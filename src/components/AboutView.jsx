@@ -1,26 +1,58 @@
 import { useLayoutEffect, useRef } from "react";
 import { useI18n } from "../i18n.js";
+import { PAGES, REPO } from "../../seo/content.js";
+import { BASE } from "../../seo/render.js";
 
-const REPO = "https://github.com/kristianmatreolsen/staircase-calculator";
+/** The guide and FAQ for one language, rendered like the static guide in the language pages. */
+function Guide({ page }) {
+  return (
+    <article className="seo-guide" lang={page.lang}>
+      <nav className="seo-langs" aria-label="Language">
+        {PAGES.map((p, i) => (
+          <span key={p.lang}>
+            {i > 0 && " · "}
+            {p === page ? <strong>{p.langName}</strong> : <a href={BASE + p.path} hrefLang={p.lang}>{p.langName}</a>}
+          </span>
+        ))}
+      </nav>
+      {page.sections.map(s => (
+        <section key={s.h}>
+          <h2>{s.h}</h2>
+          {(s.p ?? []).map(p => <p key={p}>{p}</p>)}
+          {s.list && <ul>{s.list.map(li => <li key={li}>{li}</li>)}</ul>}
+        </section>
+      ))}
+      <section>
+        <h2>FAQ</h2>
+        {page.faq.map(([q, a]) => <div key={q}><h3>{q}</h3><p>{a}</p></div>)}
+      </section>
+    </article>
+  );
+}
 
 /**
- * About page. The guide and FAQ are part of each language page's HTML (#guide, written by
- * the build so search engines can read them). This view moves that element into the page
- * while it is open and puts it back afterwards, so the visible text and the indexed text
- * are the same.
+ * About page, in the chosen interface language.
+ *
+ * Each language page contains its guide in the HTML (#guide, written by the build so search
+ * engines can read it). When the interface language is the page's own language, that element
+ * is moved in here while the view is open, so visitors see exactly the text that is indexed.
+ * In any other language the guide is rendered from the same content (seo/content.js).
  */
 export default function AboutView() {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const slot = useRef(null);
-  const hasGuide = typeof document !== "undefined" && !!document.getElementById("guide");
+  const pageLang = (typeof document !== "undefined" && document.documentElement.dataset.page) || "en";
+  const staticGuide = typeof document !== "undefined" ? document.getElementById("guide") : null;
+  const useStatic = !!staticGuide && lang === pageLang;
+  const page = PAGES.find(p => p.lang === lang) ?? PAGES[0];
 
   useLayoutEffect(() => {
+    if (!useStatic) return undefined;
     const guide = document.getElementById("guide");
     const root = document.getElementById("root");
-    if (!guide || !slot.current) return undefined;
     slot.current.appendChild(guide);
     return () => { root?.after(guide); };
-  }, []);
+  }, [useStatic]);
 
   return (
     <div className="about-view">
@@ -34,8 +66,7 @@ export default function AboutView() {
         </p>
         <p className="about-disclaimer">{t("disclaimer")}</p>
       </header>
-      <div ref={slot} />
-      {!hasGuide && <p className="empty">{t("aboutNoGuide")}</p>}
+      {useStatic ? <div ref={slot} /> : <Guide page={page} />}
     </div>
   );
 }

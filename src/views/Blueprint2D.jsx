@@ -291,13 +291,18 @@ function TitleBlock({ r, view, v, showGrid }) {
   const winder = r.type === "lwinder" || r.type === "uwinder";
   const typeName = t(`fam_${FAMILY_OF[r.type]}`) + (winder ? ` · ${t("variant_winders")}` : r.type === "straightLanding" ? ` · ${t("variant_midLanding")}` : "");
   const viewName = view === "plan" ? t("d_plan") : winder ? t("d_developed") : t("d_elevation");
+  // shrink the title when it would run into the key figures on the right (long in some languages)
+  const title = t("d_title", { type: typeName.toUpperCase(), view: viewName });
+  const key = t("d_key", { n: r.nSteps, R: r.riser, t: r.treads, G: r.going, a: r.angle });
+  const room = VB_W - 72 - textW(key, 13) - 24;
+  const titleSize = Math.max(10, Math.min(15, room / (title.length * 0.62)));
   return (
     <g>
       <rect className="title-bg" x={20} y={TITLE_Y} width={VB_W - 40} height={62} rx={6} />
-      <text className="t-title" x={36} y={TITLE_Y + 24}>{t("d_title", { type: typeName.toUpperCase(), view: viewName })}</text>
+      <text className="t-title" x={36} y={TITLE_Y + 24} style={{ fontSize: titleSize }}>{title}</text>
       <text className="t-sub" x={36} y={TITLE_Y + 46}>{r.code.citation} · {t("d_units", { u: L.units === "in" ? "inches" : "mm" })}{gridText}{scaleText}</text>
       <text className="t-key" x={VB_W - 36} y={TITLE_Y + 24} textAnchor="end">
-        {t("d_key", { n: r.nSteps, R: r.riser, t: r.treads, G: r.going, a: r.angle })}
+        {key}
       </text>
       <text className={r.failed ? "fail" : "ok"} x={VB_W - 36} y={TITLE_Y + 47} textAnchor="end">
         {r.failed ? t("d_fail", { n: r.failed }) : t("d_ok")}

@@ -5,7 +5,7 @@
 **Design a staircase, check it against the building code, and get true-scale drawings and a 3D model, in the browser.**
 
 [![Build and deploy](https://github.com/kristianmatreolsen/staircase-calculator/actions/workflows/gh-pages.yml/badge.svg)](https://github.com/kristianmatreolsen/staircase-calculator/actions/workflows/gh-pages.yml)
-![Version](https://img.shields.io/badge/version-2.2.0-4fa8ef)
+![Version](https://img.shields.io/badge/version-2.3.0-4fa8ef)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3ccb7f)](LICENSE)
 ![React](https://img.shields.io/badge/React-18-61dafb?logo=react&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-8-646cff?logo=vite&logoColor=white)

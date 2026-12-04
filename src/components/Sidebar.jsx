@@ -13,7 +13,7 @@ export default function Sidebar({ settings, onSettings, showResults, result, ...
         <div className="brand-sub">{t("appSub")}</div>
         <div className="settings">
           <Segmented className="small" label={t("language")} value={settings.lang}
-            options={Object.entries(LANGS).map(([k]) => [k, k === "nb" ? "NO" : "EN"])}
+            options={Object.entries(LANGS).map(([k, [short]]) => [k, short])}
             onChange={lang => onSettings({ lang })} />
           <Segmented className="small" label={t("units")} value={settings.units}
             options={[["mm", "mm"], ["in", "in"]]} onChange={units => onSettings({ units })} />

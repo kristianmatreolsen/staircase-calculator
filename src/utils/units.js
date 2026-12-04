@@ -83,3 +83,8 @@ export function convertInputString(str, from, to) {
 
 export const toMm = (v, units) => (units === "in" ? v * MM_PER_IN : v);
 export const fromMm = (v, units) => (units === "in" ? v / MM_PER_IN : v);
+
+/** "3500 mm – 3920 mm", or "≥ 3500 mm" when there is no upper limit (rounded inwards). */
+export function rangeTxt(lo, hi, L) {
+  return Number.isFinite(hi) ? `${L(Math.ceil(lo))} – ${L(Math.floor(hi))}` : `≥ ${L(Math.ceil(lo))}`;
+}
