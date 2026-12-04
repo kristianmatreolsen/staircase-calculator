@@ -5,10 +5,11 @@ import { calculate } from "./utils/calculations.js";
 import { lengthFormatter, convertInputString } from "./utils/units.js";
 import { encodeDesign, decodeDesign } from "./utils/share.js";
 import { svgToDxf, svgFile } from "./utils/dxf.js";
-import { I18nContext, makeT, detectLang } from "./i18n.js";
+import { I18nContext, makeT, detectLang, detectCode } from "./i18n.js";
 import Sidebar from "./components/Sidebar.jsx";
 import ResultsPanel from "./components/ResultsPanel.jsx";
 import BuildSheet from "./components/BuildSheet.jsx";
+import AboutView from "./components/AboutView.jsx";
 import { Segmented } from "./components/StairTypeSelector.jsx";
 import Blueprint2D, { PRINT_SCALES } from "./views/Blueprint2D.jsx";
 import ZoomPan from "./views/ZoomPan.jsx";
@@ -118,7 +119,7 @@ export default function App() {
   const [options, setOptions] = useState({ ...DEFAULT_OPTIONS, ...saved?.options });
   const [inputs, setInputs] = useState(() => ({ ...defaultInputs(initialUnits), ...saved?.inputs }));
   const [details, setDetails] = useState({ ...DEFAULT_DETAILS, ...saved?.details });
-  const [region, setRegion] = useState(saved?.region ?? DEFAULT_CODE);
+  const [region, setRegion] = useState(() => { const c = saved?.region ?? detectCode(DEFAULT_CODE); return CODES[c] ? c : DEFAULT_CODE; });
   const [view, setView] = useState("2d");
   const [drawing, setDrawing] = useState("elevation");
   const [toast, setToast] = useState(null);
@@ -149,7 +150,11 @@ export default function App() {
   const t = useMemo(() => makeT(settings.lang, L), [settings.lang, L]);
   const showGrid = settings.grid !== false;
   const i18n = useMemo(() => ({ t, L, lang: settings.lang, showGrid }), [t, L, settings.lang, showGrid]);
-  useEffect(() => { document.documentElement.lang = settings.lang === "nb" ? "nb" : "en"; document.title = t("appTitle"); }, [settings.lang, t]);
+  // the page title is set per language page for search engines; only the language attribute follows the UI
+  useEffect(() => {
+    const page = document.documentElement.dataset.page;
+    if (!page || page === "en" || page === "nb") document.documentElement.lang = settings.lang === "nb" ? "nb" : "en";
+  }, [settings.lang]);
 
   const onSettings = patch => {
     if (patch.units && patch.units !== settings.units) {
@@ -264,7 +269,7 @@ export default function App() {
         <main className="main">
           <div className="toolbar">
             <Segmented label={t("viewDrawing")} value={view} onChange={setView}
-              options={[["2d", t("viewDrawing")], ["3d", t("view3d")], ["build", t("viewBuild")]]} />
+              options={[["2d", t("viewDrawing")], ["3d", t("view3d")], ["build", t("viewBuild")], ["about", t("viewAbout")]]} />
             {view === "2d" && (
               <Segmented label={t("viewDrawing")} value={drawing} onChange={setDrawing}
                 options={[["elevation", elevationLabel], ["plan", t("plan")]]} />
@@ -277,13 +282,13 @@ export default function App() {
               </span>
             )}
             <div className="btn-group">
-              {view !== "build" && (
+              {(view === "2d" || view === "3d") && (
                 <button type="button" className="btn icon" aria-pressed={showGrid} onClick={() => onSettings({ grid: !showGrid })}
                   title={t("gridToggle")} aria-label={t("gridToggle")}>{ICON.grid}</button>
               )}
               <button type="button" className="btn icon" onClick={resetInputs} title={t("resetTitle")} aria-label={t("reset")}>{ICON.reset}</button>
               <button type="button" className="btn icon" onClick={copyLink} title={t("share")} aria-label={t("share")}>{ICON.link}</button>
-              {view !== "build" && (
+              {(view === "2d" || view === "3d") && (
                 <div className="popover-wrap" ref={exportMenu.ref}>
                   <button type="button" className="btn icon" aria-haspopup="menu" aria-expanded={exportMenu.open} disabled={!result}
                     onClick={() => exportMenu.setOpen(o => !o)} title={t("export")} aria-label={t("export")}>{ICON.download}</button>
@@ -296,7 +301,7 @@ export default function App() {
                   )}
                 </div>
               )}
-              {view !== "3d" && (
+              {(view === "2d" || view === "build") && (
                 <div className="popover-wrap" ref={printMenu.ref}>
                   <button type="button" className="btn icon" aria-haspopup="dialog" aria-expanded={printMenu.open} disabled={!result}
                     onClick={() => printMenu.setOpen(o => !o)} title={t("printTitle")} aria-label={t("printTitle")}>{ICON.print}</button>
@@ -340,6 +345,7 @@ export default function App() {
               </Suspense>
             )}
             {view === "build" && <BuildSheet result={result} />}
+            {view === "about" && <AboutView />}
           </div>
           {toast && <div className="toast" role="status">{toast}</div>}
         </main>

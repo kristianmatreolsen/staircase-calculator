@@ -1,11 +1,11 @@
 {
   "name": "staircase-calculator",
   "private": true,
-  "version": "2.1.0",
+  "version": "2.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node scripts/seo-pages.mjs",
     "preview": "vite preview",
     "test": "node --test \"src/**/*.test.js\"",
     "test:e2e": "playwright test",
