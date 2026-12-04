@@ -19,7 +19,7 @@ const family = (page, name) => page.locator(".type-btn", { hasText: name }).clic
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 
 test("default straight stair meets TEK17", async ({ page }) => {
-  await expect(page.getByRole("heading", { name: "Staircase Calculator" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Staircase Calculator" })).toBeVisible();
   await expect(page.locator(".results-col .status.ok")).toContainText("Meets the selected code");
   await expect(page.locator(".stage svg.bp")).toBeVisible();
 });
@@ -96,7 +96,47 @@ test("exports a DXF of the drawing", async ({ page }) => {
 
 test("switches to Norwegian and inches", async ({ page }) => {
   await page.getByRole("group", { name: "Language" }).getByRole("button", { name: "NO" }).click();
-  await expect(page.getByRole("heading", { name: "Trappekalkulator" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Trappekalkulator" })).toBeVisible();
   await page.getByRole("group", { name: "Enheter" }).getByRole("button", { name: "in" }).click();
   await expect(page.getByLabel("Etasjehøyde")).toHaveValue("106.3");
+});
+
+test("language pages start with their own language, code and guide", async ({ page }) => {
+  const cases = [
+    ["no/", "nb", "NO_DWELLING", "Trappekalkulator"],
+    ["sv/", "sv", "SE", "Staircase Calculator"],
+    ["da/", "da", "DK", "Staircase Calculator"],
+    ["de/", "de", "DE", "Staircase Calculator"],
+  ];
+  for (const [path, lang, code, heading] of cases) {
+    await page.goto(path);
+    await page.evaluate(() => localStorage.clear());
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(heading);
+    await expect(page.getByLabel(/Building code|Regelverk/)).toHaveValue(code);
+    await expect(page.locator("#guide")).toBeAttached();
+    // the app must not change the page language of sv/da/de pages to English
+    expect(await page.evaluate(() => document.documentElement.lang)).toBe(lang);
+  }
+});
+
+test("the language links in the guide open the other language pages", async ({ page }) => {
+  const expected = { Norsk: /Trappekalkulator/, Svenska: /Trappräknare/, Dansk: /Trappeberegner/, Deutsch: /Treppenrechner/, English: /Staircase Calculator/ };
+  for (const [link, title] of Object.entries(expected)) {
+    await page.getByRole("button", { name: /^(About|Om)$/ }).click();
+    await page.locator("#guide nav").getByRole("link", { name: link, exact: true }).click();
+    await expect(page).toHaveTitle(title);
+    await expect(page.locator("#guide")).toBeAttached(); // a real page, not a 404
+  }
+});
+
+test("the About tab shows the guide and FAQ, and it is hidden elsewhere", async ({ page }) => {
+  await expect(page.locator("#guide")).toBeHidden();
+  await button(page, "About").click();
+  await expect(page.getByRole("heading", { name: "About the Staircase Calculator" })).toBeVisible();
+  await expect(page.locator(".about-view #guide")).toBeVisible();
+  await expect(page.locator("#guide").getByRole("heading", { name: "FAQ" })).toBeVisible();
+  await button(page, "Drawing").click();
+  await expect(page.locator("#guide")).toBeHidden();
+  await expect(page.locator("#guide")).toBeAttached(); // still in the page for search engines
 });

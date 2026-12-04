@@ -5,12 +5,14 @@
 **Design a staircase, check it against the building code, and get true-scale drawings and a 3D model, in the browser.**
 
 [![Build and deploy](https://github.com/kristianmatreolsen/staircase-calculator/actions/workflows/gh-pages.yml/badge.svg)](https://github.com/kristianmatreolsen/staircase-calculator/actions/workflows/gh-pages.yml)
-![Version](https://img.shields.io/badge/version-2.1.0-4fa8ef)
+![Version](https://img.shields.io/badge/version-2.2.0-4fa8ef)
 ![React](https://img.shields.io/badge/React-18-61dafb?logo=react&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-8-646cff?logo=vite&logoColor=white)
 ![Three.js](https://img.shields.io/badge/Three.js-0.160-000000?logo=threedotjs&logoColor=white)
 
 ### [▶ Open the live app](https://kristianmatreolsen.github.io/staircase-calculator/)
+
+[English](https://kristianmatreolsen.github.io/staircase-calculator/) · [Norsk](https://kristianmatreolsen.github.io/staircase-calculator/no/) · [Svenska](https://kristianmatreolsen.github.io/staircase-calculator/sv/) · [Dansk](https://kristianmatreolsen.github.io/staircase-calculator/da/) · [Deutsch](https://kristianmatreolsen.github.io/staircase-calculator/de/)
 
 ![L-shaped stair with balanced winders: plan view, results and compliance checks](docs/screenshots/hero-winders-plan.png)
 
@@ -29,6 +31,13 @@ Enter the floor-to-floor height and the space you have. The calculator then:
 5. **Builds a 3D model** you can orbit, with treads, risers, stringers, handrails, newels and floor slabs.
 6. **Makes a build sheet** with a cut list, stringer layout (framing-square settings), templates for every winder tread, and where the floor above must be open.
 7. **Shares the design** as a link: the whole stair is stored in the URL.
+
+## In other languages
+
+- 🇳🇴 **[Trappekalkulator](https://kristianmatreolsen.github.io/staircase-calculator/no/)** – gratis kalkulator for å beregne trapp etter TEK17: antall trinn, opptrinn og inntrinn, trappeformelen, svingte trinn og spiraltrapp, med tegninger, 3D-modell og kappliste.
+- 🇸🇪 **[Trappräknare](https://kristianmatreolsen.github.io/staircase-calculator/sv/)** – räkna ut trappa: antal steg, steghöjd och stegdjup, med ritningar och 3D-modell.
+- 🇩🇰 **[Trappeberegner](https://kristianmatreolsen.github.io/staircase-calculator/da/)** – beregn trappe efter BR18: antal trin, stigning og grund, med tegninger og 3D-model.
+- 🇩🇪 **[Treppenrechner](https://kristianmatreolsen.github.io/staircase-calculator/de/)** – Treppe berechnen nach DIN 18065: Stufenanzahl, Steigung und Auftritt, mit Zeichnungen und 3D-Modell.
 
 ## Stair types
 
@@ -185,6 +194,9 @@ src/
 │   └── Model3D.jsx           # Three.js model (loaded on demand)
 └── styles/app.css            # Design tokens (light / dark), layout, print
 e2e/app.spec.js               # Browser tests
+seo/content.js                # Language landing pages: titles, descriptions, guides, FAQ
+scripts/seo-pages.mjs         # Build step: writes the language pages and sitemap.xml
+public/og-image.png           # Preview image for shared links
 ```
 
 Screenshots in this README are in [`docs/screenshots/`](docs/screenshots/).

@@ -263,6 +263,11 @@ Object.assign(en, {
   printTitle: "Print", paper: "Paper", scale: "Scale", scaleAuto: "Auto", printNow: "Print",
   printFits: p => `Prints at 1:${p.n} on ${p.paper}.`, printNoFit: p => `Does not fit at 1:${p.n} on ${p.paper}. Choose a smaller scale or larger paper.`,
   printBuild: "Prints the build sheet on A4.", loading3d: "Loading 3D model…",
+  viewAbout: "About",
+  aboutTitle: "About the Staircase Calculator",
+  aboutIntro: "A free, open-source tool for designing stairs: it calculates the steps, checks them against the building code you choose, and gives you drawings, a 3D model and a build sheet. Below is a short guide and answers to common questions.",
+  aboutSource: "Source code on GitHub", aboutFeedback: "Report a problem or suggest a feature",
+  aboutNoGuide: "The guide is part of the published site; open the live app to read it.",
   c_handrail: "Handrail height", c_guardHeight: "Guard height", c_guardGap: "Guard opening", c_nosingSum: "Going + nosing",
   recHandrail: (p, L) => `Set the handrail between ${L(p.min)} and ${L(p.max)} above the nosing line.`,
   recGuard: (p, L) => `Raise the guard to at least ${L(Math.ceil(p.min))}.`,
@@ -305,6 +310,11 @@ Object.assign(nb, {
   printTitle: "Skriv ut", paper: "Papir", scale: "Målestokk", scaleAuto: "Auto", printNow: "Skriv ut",
   printFits: p => `Skrives ut i 1:${p.n} på ${p.paper}.`, printNoFit: p => `Får ikke plass i 1:${p.n} på ${p.paper}. Velg mindre målestokk eller større papir.`,
   printBuild: "Skriver ut byggelisten på A4.", loading3d: "Laster 3D-modell…",
+  viewAbout: "Om",
+  aboutTitle: "Om trappekalkulatoren",
+  aboutIntro: "Et gratis verktøy med åpen kildekode for å prosjektere trapper: det beregner trinnene, kontrollerer dem mot regelverket du velger, og gir deg tegninger, 3D-modell og byggeliste. Nedenfor finner du en kort veiledning og svar på vanlige spørsmål.",
+  aboutSource: "Kildekode på GitHub", aboutFeedback: "Meld fra om feil eller foreslå forbedringer",
+  aboutNoGuide: "Veiledningen er en del av det publiserte nettstedet; åpne appen på nett for å lese den.",
   c_handrail: "Høyde håndløper", c_guardHeight: "Rekkverkshøyde", c_guardGap: "Åpning i rekkverk", c_nosingSum: "Inntrinn + overstikk",
   recHandrail: (p, L) => `Monter håndløperen mellom ${L(p.min)} og ${L(p.max)} over trinnforkant.`,
   recGuard: (p, L) => `Øk rekkverkshøyden til minst ${L(Math.ceil(p.min))}.`,
@@ -327,9 +337,30 @@ export function makeT(lang, L) {
   return t;
 }
 
+/**
+ * Interface language for a first visit. The language pages (/no/, /sv/ …) set data-page on
+ * <html>: the Norwegian page starts in Norwegian, the others in English (the only two
+ * interface languages). The main page follows the browser language.
+ */
 export function detectLang() {
+  const page = typeof document !== "undefined" ? document.documentElement.dataset.page : null;
+  if (page === "nb") return "nb";
+  if (page && page !== "en") return "en";
   const l = (typeof navigator !== "undefined" ? navigator.language : "en").toLowerCase();
   return /^(nb|nn|no)\b/.test(l) ? "nb" : "en";
+}
+
+/** Building code for a first visit: from the language page, otherwise from the browser locale. */
+export function detectCode(fallback) {
+  const fromPage = typeof document !== "undefined" ? document.documentElement.dataset.code : null;
+  if (fromPage) return fromPage;
+  const l = (typeof navigator !== "undefined" ? navigator.language : "").toLowerCase();
+  if (l === "en-us") return "US_IRC";
+  if (l === "en-gb") return "GB";
+  if (/^(sv)\b/.test(l)) return "SE";
+  if (/^(da)\b/.test(l)) return "DK";
+  if (/^(de)\b/.test(l)) return "DE";
+  return fallback;
 }
 
 export const I18nContext = createContext({ t: k => k, lang: "en", L: v => `${v} mm` });
