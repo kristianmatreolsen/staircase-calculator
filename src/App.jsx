@@ -5,7 +5,7 @@ import { calculate } from "./utils/calculations.js";
 import { lengthFormatter, convertInputString } from "./utils/units.js";
 import { encodeDesign, decodeDesign } from "./utils/share.js";
 import { svgToDxf, svgFile } from "./utils/dxf.js";
-import { I18nContext, makeT, detectLang, detectCode } from "./i18n.js";
+import { I18nContext, makeT, detectLang, detectCode, STRINGS } from "./i18n.js";
 import Sidebar from "./components/Sidebar.jsx";
 import ResultsPanel from "./components/ResultsPanel.jsx";
 import BuildSheet from "./components/BuildSheet.jsx";
@@ -114,7 +114,13 @@ export default function App() {
   const saved = useMemo(() => stateFromLink(loadState()), []);
   const initialUnits = saved?.settings?.units ?? (typeof navigator !== "undefined" && navigator.language === "en-US" ? "in" : "mm");
 
-  const [settings, setSettings] = useState({ lang: detectLang(), theme: "system", paper: "A4", printScale: "auto", ...saved?.settings, units: initialUnits });
+  const [settings, setSettings] = useState(() => {
+    const s = { lang: detectLang(), theme: "system", paper: "A4", printScale: "auto", ...saved?.settings, units: initialUnits };
+    // a language page (/no/, /sv/, /da/, /de/) always opens in its own language; the main page keeps the saved choice
+    const page = document.documentElement.dataset.page;
+    if (page && page !== "en" && STRINGS[page]) s.lang = page;
+    return s;
+  });
   const [family, setFamily] = useState(saved?.family ?? "straight");
   const [options, setOptions] = useState({ ...DEFAULT_OPTIONS, ...saved?.options });
   const [inputs, setInputs] = useState(() => ({ ...defaultInputs(initialUnits), ...saved?.inputs }));
@@ -151,10 +157,7 @@ export default function App() {
   const showGrid = settings.grid !== false;
   const i18n = useMemo(() => ({ t, L, lang: settings.lang, showGrid }), [t, L, settings.lang, showGrid]);
   // the page title is set per language page for search engines; only the language attribute follows the UI
-  useEffect(() => {
-    const page = document.documentElement.dataset.page;
-    if (!page || page === "en" || page === "nb") document.documentElement.lang = settings.lang === "nb" ? "nb" : "en";
-  }, [settings.lang]);
+  useEffect(() => { document.documentElement.lang = settings.lang; }, [settings.lang]);
 
   const onSettings = patch => {
     if (patch.units && patch.units !== settings.units) {

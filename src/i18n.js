@@ -1,9 +1,12 @@
-// ─── Translations (English / Norwegian bokmål) ───────────────────────────────
+// ─── Translations (English, Norwegian bokmål; Swedish, Danish, German in ./locales) ───────────────────────────────
 // Values are strings with {placeholders} or functions (params, L) => string, where L
 // formats a length in mm according to the selected unit system.
 
 import { createContext, useContext } from "react";
-import { fmt, formatRange } from "./utils/units.js";
+import { fmt, formatRange, rangeTxt } from "./utils/units.js";
+import sv from "./locales/sv.js";
+import da from "./locales/da.js";
+import de from "./locales/de.js";
 
 const en = {
   appKicker: "Stair design",
@@ -222,10 +225,6 @@ const nb = {
   summary: (p, L) => `${p.n} × ${L(p.R, { digits: 1 })} · inntrinn ${L(p.G, { digits: 1 })} · ${fmt(p.a)}°`,
 };
 
-function rangeTxt(lo, hi, L) {
-  return Number.isFinite(hi) ? `${L(Math.ceil(lo))} – ${L(Math.floor(hi))}` : `≥ ${L(Math.ceil(lo))}`;
-}
-
 // ─── Build sheet, sharing, export and printing ───────────────────────────────
 
 Object.assign(en, {
@@ -322,8 +321,9 @@ Object.assign(nb, {
   recNosingSum: (p, L) => `Øk overstikket til minst ${L(Math.ceil(p.min))}, eller inntrinnet til 260 mm.`,
 });
 
-export const STRINGS = { en, nb };
-export const LANGS = { en: "English", nb: "Norsk" };
+export const STRINGS = { en, nb, sv, da, de };
+/** Interface languages: code → [short label, name]. */
+export const LANGS = { en: ["EN", "English"], nb: ["NO", "Norsk"], sv: ["SV", "Svenska"], da: ["DA", "Dansk"], de: ["DE", "Deutsch"] };
 
 /** Build a translate function for a language and a length formatter. */
 export function makeT(lang, L) {
@@ -338,16 +338,18 @@ export function makeT(lang, L) {
 }
 
 /**
- * Interface language for a first visit. The language pages (/no/, /sv/ …) set data-page on
- * <html>: the Norwegian page starts in Norwegian, the others in English (the only two
- * interface languages). The main page follows the browser language.
+ * Interface language for a first visit. Each language page (/no/, /sv/, /da/, /de/) sets
+ * data-page on <html> and starts in its own language; the main page follows the browser.
  */
 export function detectLang() {
   const page = typeof document !== "undefined" ? document.documentElement.dataset.page : null;
-  if (page === "nb") return "nb";
-  if (page && page !== "en") return "en";
+  if (page && page !== "en" && STRINGS[page]) return page;
   const l = (typeof navigator !== "undefined" ? navigator.language : "en").toLowerCase();
-  return /^(nb|nn|no)\b/.test(l) ? "nb" : "en";
+  if (/^(nb|nn|no)\b/.test(l)) return "nb";
+  if (/^sv\b/.test(l)) return "sv";
+  if (/^da\b/.test(l)) return "da";
+  if (/^de\b/.test(l)) return "de";
+  return "en";
 }
 
 /** Building code for a first visit: from the language page, otherwise from the browser locale. */

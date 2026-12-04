@@ -20,6 +20,8 @@
 //
 // Text fields may be a string or { en, nb }. Always verify against the locally adopted edition.
 
+import { CODE_TEXTS } from "./codeTexts.js";
+
 const IN = 25.4;
 
 const BASE = {
@@ -261,7 +263,7 @@ const BASE = {
       openRisers: "Offene Treppen – Unterschneidung ≥ 30 mm",
     },
     verify: [
-      { en: "Handrail 800–1000 mm above nosing", nb: "Håndløper 800–1000 mm over trinnforkant" },
+      { en: "Handrail 800–1150 mm above nosing", nb: "Håndløper 800–1150 mm over trinnforkant" },
       { en: "Check the Landesbauordnung for additional requirements", nb: "Sjekk Landesbauordnung for tilleggskrav" },
     ],
     notes: {
@@ -300,7 +302,7 @@ const BASE = {
       openRisers: "Offene Treppen – Öffnung ≤ 12 cm, Unterschneidung ≥ 30 mm",
     },
     verify: [
-      { en: "Handrail 800–1000 mm above nosing, both sides where required", nb: "Håndløper 800–1000 mm over trinnforkant, begge sider der det kreves" },
+      { en: "Handrail 800–1150 mm above nosing, both sides where required", nb: "Håndløper 800–1150 mm over trinnforkant, begge sider der det kreves" },
       { en: "Check the Landesbauordnung for additional requirements", nb: "Sjekk Landesbauordnung for tilleggskrav" },
     ],
     notes: {
@@ -511,6 +513,14 @@ export const CODES = {
   DE: BASE.DE,
   DE_GENERAL: BASE.DE_GENERAL,
 };
+
+// Add Swedish, Danish and German to every { en, nb } text (matched on the English text).
+(function addTranslations(v) {
+  if (Array.isArray(v)) { v.forEach(addTranslations); return; }
+  if (!v || typeof v !== "object") return;
+  if (typeof v.en === "string") { Object.assign(v, CODE_TEXTS[v.en]); return; }
+  Object.values(v).forEach(addTranslations);
+})(Object.values(CODES).map(c => [c.name, c.notes, c.verify, c.references]));
 
 export const DEFAULT_CODE = "NO_DWELLING";
 
