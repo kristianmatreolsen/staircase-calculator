@@ -1,70 +1,73 @@
-import { fmt } from "../utils/calculations.js";
+import { tx } from "../config/buildingCodes.js";
+import { fmt, formatValue, formatRange } from "../utils/units.js";
+import { useI18n } from "../i18n.js";
 
-function Metric({ label, value, unit, wide }) {
+function Metric({ label, value, wide }) {
   return (
     <div className={`metric${wide ? " wide" : ""}`}>
       <div className="metric-label">{label}</div>
-      <div className="metric-value">{value}{unit && <small>{unit}</small>}</div>
+      <div className="metric-value">{value}</div>
     </div>
   );
 }
 
-function metricsFor(r) {
-  const common = [
-    ["Risers", r.nSteps + (r.autoSteps ? " (auto)" : ""), ""],
-    ["Riser height", fmt(r.riser), "mm"],
-    [r.type === "spiral" ? "Going (walkline)" : "Going", fmt(r.going), "mm"],
-    ["Pitch", fmt(r.angle), "°"],
-    ["2R + G", fmt(r.formula), "mm"],
-    ["Treads", r.treads, ""],
+function metricsFor(r, t, L) {
+  const l1 = v => L(v, { digits: 1 });
+  const rt = (risers, treads) => t("m_RT", { r: risers, t: treads });
+  const list = [
+    [t("m_risers"), <>{r.nSteps}{r.autoSteps && <small>{t("auto")}</small>}</>],
+    [t("m_riser"), l1(r.riser)],
+    [["lwinder", "uwinder", "spiral"].includes(r.type) ? t("m_goingWalk") : t("m_going"), l1(r.going)],
+    [t("m_pitch"), `${fmt(r.angle)}°`],
+    [t("m_formula"), l1(r.formula)],
+    [t("m_treads"), r.treads],
   ];
+  if (Math.abs(r.measuredRise - r.totalRise) > 0.05) list.push([t("m_finishedRise"), L(r.totalRise, { digits: 1 }), true]);
   switch (r.type) {
-    case "straight": return [
-      ...common,
-      ["Pitch line length", fmt(r.stringer / 1000, 2), "m"],
-      ["Min. stairwell opening", r.openingLength > 0 ? fmt(Math.ceil(r.openingLength / 10) * 10, 0) : "none", r.openingLength > 0 ? "mm" : ""],
-    ];
-    case "lshaped": return [
-      ...common,
-      ["Flight 1", `${r.stepsF1} R · ${r.treads1} T`, ""],
-      ["Flight 2", `${r.stepsF2} R · ${r.treads2} T`, ""],
-      ["Going F1", fmt(r.going1), "mm"],
-      ["Going F2", fmt(r.going2), "mm"],
-      ["Landing height", fmt(r.landingHeight, 0), "mm"],
-      ["Footprint", `${fmt(r.footprint.x, 0)} × ${fmt(r.footprint.z, 0)}`, "mm"],
-    ];
-    case "ushaped": return [
-      ...common,
-      ["Flight 1", `${r.stepsF1} R · ${r.treads1} T`, ""],
-      ["Flight 2", `${r.stepsF2} R · ${r.treads2} T`, ""],
-      ["Landing height", fmt(r.landingHeight, 0), "mm"],
-      ["Footprint", `${fmt(r.totalDepth, 0)} × ${fmt(r.totalWidth, 0)}`, "mm"],
-    ];
-    case "spiral": return [
-      ...common,
-      ["Rotation / tread", fmt(r.degPerStep), "°"],
-      ["Total rotation", `${fmt(r.totalRotation, 0)}° (${fmt(r.turnsTotal, 2)} turns)`, ""],
-      ["Headroom per turn", fmt(r.headroom, 0), "mm"],
-      ["Column Ø", fmt(2 * r.innerRadius, 0), "mm"],
-      ["Going inner / outer", `${fmt(r.innerGoing, 0)} / ${fmt(r.outerGoing, 0)}`, "mm"],
-      ["Walkline radius", fmt(r.walklineRadius, 0), "mm"],
-    ];
-    default: return common;
+    case "straight":
+      list.push([t("m_pitchLine"), L(r.stringer)], [t("m_opening"), r.openingLength > 0 ? L(Math.ceil(r.openingLength / 10) * 10) : t("m_none")]);
+      break;
+    case "straightLanding":
+    case "lshaped":
+      list.push([t("m_flight1"), rt(r.stepsF1, r.treads1)], [t("m_flight2"), rt(r.stepsF2, r.treads2)],
+        [t("m_goingF1"), l1(r.going1)], [t("m_goingF2"), l1(r.going2)],
+        [t("m_landingHeight"), L(r.landingHeight)], [t("m_footprint"), `${L(r.footprint.x)} × ${L(r.footprint.z)}`, true]);
+      break;
+    case "ushaped":
+      list.push([t("m_flight1"), rt(r.stepsF1, r.treads1)], [t("m_flight2"), rt(r.stepsF2, r.treads2)],
+        [t("m_landingHeight"), L(r.landingHeight)], [t("m_footprint"), `${L(r.footprint.x)} × ${L(r.footprint.z)}`, true]);
+      break;
+    case "lwinder":
+    case "uwinder":
+      list.push([t("m_walkLength"), L(r.walklineLength)],
+        [t("m_minNarrow"), L(r.winder.minNarrow)],
+        ...(r.winder.minInnerLine != null ? [[t("m_minInner"), L(r.winder.minInnerLine)]] : []),
+        [t("m_footprint"), `${L(r.footprint.x)} × ${L(r.footprint.z)}`, true]);
+      break;
+    case "spiral":
+      list.push([t("m_rotation"), `${fmt(r.degPerStep)}°`],
+        [t("m_totalRotation"), `${fmt(r.totalRotation, 0)}° · ${fmt(r.turnsTotal, 2)} ${t("m_turns")}`, true],
+        [t("m_headroom"), L(r.headroom)], [t("m_column"), L(2 * r.innerRadius)],
+        [t("m_innerOuter"), `${L(r.innerGoing)} / ${L(r.outerGoing)}`, true], [t("m_walkRadius"), L(r.walklineRadius)]);
+      break;
+    default: break;
   }
+  return list;
 }
 
 export default function ResultsPanel({ result }) {
+  const { t, L, lang } = useI18n();
+
   if (!result) {
     return (
       <div className="section">
-        <h2 className="section-title">Results</h2>
-        <p className="empty">Fix the highlighted measurements to see results.</p>
+        <h2 className="section-title">{t("secResults")}</h2>
+        <p className="empty">{t("emptyResults")}</p>
       </div>
     );
   }
 
-  const failed = result.checks.filter(c => !c.pass && c.level === "required");
-  const metrics = metricsFor(result);
+  const text = item => (item.key ? t(item.key, item.p) : tx(item, lang));
 
   return (
     <>
@@ -72,51 +75,47 @@ export default function ResultsPanel({ result }) {
         <div className={`status ${result.ok ? "ok" : "fail"}`} role="status">
           <span className="status-icon" aria-hidden>{result.ok ? "✓" : "✗"}</span>
           <div>
-            {result.ok ? "Meets the selected code" : `${failed.length} requirement${failed.length > 1 ? "s" : ""} not met`}
-            <small>{result.code.citation}</small>
+            {result.ok ? t("statusOk") : t("statusFail", { n: result.failed })}
+            <small>{result.code.citation}{result.warnings > 0 && ` · ${t("statusWarn", { n: result.warnings })}`}</small>
           </div>
         </div>
         <div className="metrics">
-          {metrics.map(([label, value, unit]) => (
-            <Metric key={label} label={label} value={value} unit={unit} wide={String(value).length > 14} />
-          ))}
+          {metricsFor(result, t, L).map(([label, value, wide]) => <Metric key={label} label={label} value={value} wide={wide} />)}
         </div>
-
         {result.recommendations?.length > 0 && (
           <div className="callout recs">
-            <div className="callout-title">Suggestions</div>
-            <ul>{result.recommendations.map((t, i) => <li key={i}>{t}</li>)}</ul>
+            <div className="callout-title">{t("secSuggest")}</div>
+            <ul>{result.recommendations.map((r, i) => <li key={i}>{text(r)}</li>)}</ul>
           </div>
         )}
       </div>
 
       <div className="section">
-        <h2 className="section-title">Compliance checks</h2>
+        <h2 className="section-title">{t("secChecks")}</h2>
         <ul className="checks">
           {result.checks.map(c => {
             const state = c.pass ? "pass" : c.level === "required" ? "fail" : "warn";
             return (
-              <li key={c.id} className={`check ${state}`} title={c.source ?? undefined}>
+              <li key={c.id} className={`check ${state}`}>
                 <span className="check-icon" aria-label={state}>{c.pass ? "✓" : c.level === "required" ? "✗" : "!"}</span>
-                <span>{c.label}</span>
-                <span className="check-value">{c.display}</span>
+                <span>{t(`c_${c.label}`, c.params)}</span>
+                <span className="check-value">{formatValue(c.value, c.kind, L)}</span>
                 <span className="check-req">
-                  Required {c.req}{c.level !== "required" && " (advisory)"}{c.source && ` · ${c.source}`}
+                  {t("required")} {formatRange(c.min, c.max, c.kind, L)}
+                  {c.level !== "required" && ` (${t("advisory")})`}
+                  {c.source && ` · ${tx(c.source, lang)}`}
                 </span>
               </li>
             );
           })}
         </ul>
-
         {result.verify?.length > 0 && (
           <div className="callout verify">
-            <div className="callout-title">Also verify</div>
-            <ul>{result.verify.map((t, i) => <li key={i}>{t}</li>)}</ul>
+            <div className="callout-title">{t("secVerify")}</div>
+            <ul>{result.verify.map((v, i) => <li key={i}>{text(v)}</li>)}</ul>
           </div>
         )}
-        <p className="disclaimer">
-          Planning aid only. Values reflect the cited code for the selected category; check the edition adopted locally and any project-specific requirements.
-        </p>
+        <p className="disclaimer">{t("disclaimer")}</p>
       </div>
     </>
   );

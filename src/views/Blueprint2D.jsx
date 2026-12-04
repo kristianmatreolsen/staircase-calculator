@@ -1,24 +1,27 @@
-import { fmt } from "../utils/calculations.js";
-import { STAIR_TYPES } from "../config/buildingCodes.js";
+import { useI18n } from "../i18n.js";
 
 // ─── Canvas ──────────────────────────────────────────────────────────────────
-// ViewBox units ≈ CSS px at typical sizes. Geometry is given in mm and scaled to fit.
+// ViewBox units ≈ CSS px at typical sizes. Geometry is in mm and scaled to fit.
 
 const VB_W = 1000, VB_H = 640;
-const AREA = { x0: 90, x1: 910, y0: 60, y1: 470 };   // drawing area (dims may extend into margins)
+const AREA = { x0: 90, x1: 910, y0: 60, y1: 470 };
 const TITLE_Y = 560;
 
-// Styles live inside the SVG so they survive PNG export; print switches to a paper palette.
+// Styles live inside the SVG so they survive PNG export. `.light` and print use a paper palette.
+const PAPER = `--bg:#ffffff; --grid:#eef2f6; --ink:#141c24; --muted:#56616d; --grid-major:#cdd7e1; --grid-label:#7b8794; --solid:#dbe8f4; --solid-edge:#0d3b66;
+  --back:#eef3f8; --back-edge:#7d97ae; --landing:#c6dbee; --slab:#e6e6e6; --dim:#b35c00; --walk:#137a3e;
+  --ok:#137a3e; --fail:#b3261e; --title-bg:#ffffff; --title-edge:#9aa5b1; --zone:rgba(179,92,0,.08);`;
 const STYLE = `
-.bp { --bg:#0b1622; --grid:#13243a; --ink:#dbe7f3; --muted:#8aa3bc; --solid:#173452; --solid-edge:#5bb8f5;
+.bp { --bg:#0b1622; --grid:#122136; --ink:#dbe7f3; --muted:#8fa7bf; --grid-major:#1f3a57; --grid-label:#5d7a96; --solid:#173452; --solid-edge:#5bb8f5;
       --back:#11253b; --back-edge:#3d7fae; --landing:#1d3d5c; --slab:#20364d; --dim:#f2a93b; --walk:#3ccb7f;
-      --ok:#3ccb7f; --fail:#f26d6d; --title-bg:#0f1e2e; --title-edge:#1f3650; }
-@media print { .bp { --bg:#ffffff; --grid:#eef2f6; --ink:#111; --muted:#555; --solid:#dce9f5; --solid-edge:#0d3b66;
-      --back:#eef3f8; --back-edge:#6c8aa6; --landing:#c9dced; --slab:#e5e5e5; --dim:#b35c00; --walk:#147a3f;
-      --ok:#147a3f; --fail:#b3261e; --title-bg:#fff; --title-edge:#999; } }
+      --ok:#3ccb7f; --fail:#f47272; --title-bg:#0f1d2c; --title-edge:#20364d; --zone:rgba(242,169,59,.08); }
+.bp.light { ${PAPER} }
+@media print { .bp { ${PAPER} } }
 .bp text { font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; fill: var(--ink); }
 .bp .bg { fill: var(--bg); }
-.bp .grid { stroke: var(--grid); stroke-width: 1; }
+.bp .grid { stroke: var(--grid); stroke-width: 0.6; }
+.bp .grid-major { stroke: var(--grid-major); stroke-width: 1; }
+.bp .grid-label { fill: var(--grid-label); font-size: 9.5px; }
 .bp .solid { fill: var(--solid); stroke: var(--solid-edge); stroke-width: 1.6; stroke-linejoin: round; }
 .bp .back { fill: var(--back); stroke: var(--back-edge); stroke-width: 1.2; stroke-linejoin: round; }
 .bp .tread-line { stroke: var(--solid-edge); stroke-width: 1; }
@@ -32,6 +35,8 @@ const STYLE = `
 .bp .dim-text { fill: var(--dim); font-size: 13px; }
 .bp .walk { stroke: var(--walk); stroke-width: 1.5; fill: none; }
 .bp .walk-text { fill: var(--walk); font-size: 13px; font-weight: 600; }
+.bp .inner-line { stroke: var(--walk); stroke-width: 1; stroke-dasharray: 3 4; fill: none; opacity: .7; }
+.bp .zone { fill: var(--zone); stroke: none; }
 .bp .label { fill: var(--muted); font-size: 12px; letter-spacing: .06em; }
 .bp .num { fill: var(--muted); font-size: 10.5px; }
 .bp .title-bg { fill: var(--title-bg); stroke: var(--title-edge); stroke-width: 1; }
@@ -42,19 +47,92 @@ const STYLE = `
 .bp .fail { fill: var(--fail); font-weight: 700; font-size: 14px; }
 `;
 
-/** Fit a mm bounding box into the drawing area. Returns screen mapping helpers. */
-function makeView(b, { yUp = true } = {}) {
-  const w = Math.max(b.maxX - b.minX, 1), h = Math.max(b.maxY - b.minY, 1);
-  const s = Math.min((AREA.x1 - AREA.x0) / w, (AREA.y1 - AREA.y0) / h);
-  const ox = AREA.x0 + ((AREA.x1 - AREA.x0) - w * s) / 2;
-  const oy = AREA.y0 + ((AREA.y1 - AREA.y0) - h * s) / 2;
-  const X = x => ox + (x - b.minX) * s;
-  const Y = yUp ? y => oy + (b.maxY - y) * s : y => oy + (y - b.minY) * s;
+const FAMILY_OF = { straight: "straight", straightLanding: "straight", lshaped: "lshaped", lwinder: "lshaped", ushaped: "ushaped", uwinder: "ushaped", spiral: "spiral" };
+const textW = (str, size = 13) => str.length * size * 0.62;
+
+/**
+ * Map a drawing into the sheet.
+ *   b      : bounds that must fit (stair + annotations), in the view's internal coordinates
+ *   focus  : the stair's footprint, in the same coordinates. It is centred in the drawing area,
+ *            and its bottom-left corner is the origin (0, 0) of the measuring grid.
+ *   yUp    : elevations (y up). Plans use an internal coordinate q pointing down the sheet,
+ *            with mz mapping model z → q (mirroring for left-hand stairs).
+ */
+function makeView(b, { yUp = true, mz = z => z, focus = b } = {}) {
+  const cx = (focus.minX + focus.maxX) / 2, cy = (focus.minY + focus.maxY) / 2;
+  const hx = Math.max(cx - b.minX, b.maxX - cx, 1), hy = Math.max(cy - b.minY, b.maxY - cy, 1);
+  const s = Math.min((AREA.x1 - AREA.x0) / (2 * hx), (AREA.y1 - AREA.y0) / (2 * hy));
+  const ax = (AREA.x0 + AREA.x1) / 2, ay = (AREA.y0 + AREA.y1) / 2;
+  const X = x => ax + (x - cx) * s;
+  const Y = yUp ? y => ay - (y - cy) * s : z => ay + (mz(z) - cy) * s;
   const P = pts => pts.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(" ");
-  return { s, X, Y, P };
+  // measuring-grid coordinates (u right, w up) with the origin at the footprint's bottom-left corner
+  const gu = px => cx + (px - ax) / s - focus.minX;
+  const pu = u => X(u + focus.minX);
+  const gw = yUp ? py => cy - (py - ay) / s - focus.minY : py => focus.maxY - (cy + (py - ay) / s);
+  const pw = yUp ? w => ay - (w + focus.minY - cy) * s : w => ay + (focus.maxY - w - cy) * s;
+  return { s, X, Y, P, gu, pu, gw, pw };
 }
 
-const textW = (str, size = 13) => str.length * size * 0.62;
+// ─── Measuring grid ──────────────────────────────────────────────────────────
+// Minor / major spacing in mm, chosen so minor lines are at least 6 px apart.
+
+const IN = 25.4, FT = 304.8;
+
+export function gridSpec(s, units) {
+  const minors = units === "in" ? [IN, 3 * IN, 6 * IN, FT] : [100, 250, 500, 1000];
+  const minor = minors.find(m => m * s >= 6) ?? minors[minors.length - 1];
+  const major = units === "in" ? (minor < FT ? FT : 5 * FT) : (minor < 1000 ? 1000 : 5000);
+  return { minor, major };
+}
+
+/** "1 m", "250 mm", "2′", "3″" — labels for grid and scale bar. */
+export function gridLabel(mm, units) {
+  if (Math.abs(mm) < 1e-6) return "0";
+  if (units === "in") {
+    if (Math.abs(mm / FT - Math.round(mm / FT)) < 1e-6) return `${Math.round(mm / FT)}′`;
+    return `${+(mm / IN).toFixed(2)}″`;
+  }
+  return Math.abs(mm) >= 1000 ? `${+(mm / 1000).toFixed(2)} m` : `${Math.round(mm)} mm`;
+}
+
+const GRID_BOTTOM = TITLE_Y - 8;
+
+function MeasureGrid({ v, units }) {
+  const { minor, major } = gridSpec(v.s, units);
+  const isMajor = val => Math.abs(val / major - Math.round(val / major)) < 1e-6;
+  const range = (a, b) => {
+    const [lo, hi] = a < b ? [a, b] : [b, a];
+    const out = [];
+    for (let k = Math.ceil(lo / minor - 1e-9); k * minor <= hi + 1e-9; k++) out.push(k * minor);
+    return out;
+  };
+  const us = range(v.gu(0), v.gu(VB_W));
+  const ws = range(v.gw(0), v.gw(GRID_BOTTOM));
+  return (
+    <g aria-hidden>
+      {us.map(u => <line key={`gx${u}`} className={isMajor(u) ? "grid-major" : "grid"} x1={v.pu(u)} y1={0} x2={v.pu(u)} y2={GRID_BOTTOM} />)}
+      {ws.map(w => <line key={`gy${w}`} className={isMajor(w) ? "grid-major" : "grid"} x1={0} y1={v.pw(w)} x2={VB_W} y2={v.pw(w)} />)}
+      {us.filter(u => isMajor(u) && v.pu(u) > 34).map(u => <text key={`lx${u}`} className="grid-label" x={v.pu(u) + 3} y={11}>{gridLabel(u, units)}</text>)}
+      {ws.filter(w => isMajor(w) && v.pw(w) > 24).map(w => <text key={`ly${w}`} className="grid-label" x={3} y={v.pw(w) - 3}>{gridLabel(w, units)}</text>)}
+    </g>
+  );
+}
+
+/**
+ * Plan view for stairs that can be mirrored (left-hand). Bounds and footprint are in model
+ * coordinates (unmirrored z); they are converted to the sheet coordinate q = mz(z).
+ */
+function makePlanView(b, hand, w, fp) {
+  const left = hand === "left";
+  const mz = left ? z => w - z : z => z;
+  const toQ = (box, a, c) => { const [q0, q1] = [mz(box[a]), mz(box[c])].sort((m, n) => m - n); return { minX: box.minX, maxX: box.maxX, minY: q0, maxY: q1 }; };
+  const v = makeView(toQ(b, "minZ", "maxZ"), { yUp: false, mz, focus: toQ(fp, "minZ", "maxZ") });
+  v.dirZ = left ? -1 : 1;  // screen direction of +z
+  return v;
+}
+
+const rectPts = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
 
 // ─── Primitives ──────────────────────────────────────────────────────────────
 
@@ -62,7 +140,6 @@ function Tick({ x, y }) {
   return <line className="dim" x1={x - 4} y1={y + 4} x2={x + 4} y2={y - 4} strokeWidth="1.4" />;
 }
 
-/** Horizontal dimension. Extension lines run from refY1/refY2 to the dimension line at y. */
 function DimH({ x1, x2, y, ref1 = y, ref2 = y, text, below = false }) {
   const [a, b] = x1 < x2 ? [x1, x2] : [x2, x1];
   const fits = b - a > textW(text) + 12;
@@ -83,7 +160,6 @@ function DimH({ x1, x2, y, ref1 = y, ref2 = y, text, below = false }) {
   );
 }
 
-/** Vertical dimension at x. Text is rotated along the line, on the left unless `right`. */
 function DimV({ y1, y2, x, ref1 = x, ref2 = x, text, right = false }) {
   const [a, b] = y1 < y2 ? [y1, y2] : [y2, y1];
   const fits = b - a > textW(text) + 12;
@@ -113,71 +189,73 @@ function AngleArc({ cx, cy, angle, r = 56 }) {
   return (
     <g>
       <path className="dim" d={`M ${cx + r} ${cy} A ${r} ${r} 0 0 0 ${ex} ${ey}`} />
-      <text className="dim-text" x={lx} y={ly}>{fmt(angle)}°</text>
+      <text className="dim-text" x={lx} y={ly}>{angle.toFixed(1)}°</text>
     </g>
   );
 }
 
-function Arrow({ x, y, angle, cls = "walk" }) {
-  const a = angle, L = 10, W = 5;
-  const bx = x - L * Math.cos(a), by = y - L * Math.sin(a);
-  const p1 = [bx + W * Math.sin(a), by - W * Math.cos(a)];
-  const p2 = [bx - W * Math.sin(a), by + W * Math.cos(a)];
-  return <polygon points={`${x},${y} ${p1} ${p2}`} style={{ fill: `var(--${cls === "walk" ? "walk" : "dim"})` }} />;
-}
-
-/** Walking line: start circle, polyline, arrow head and "UP" label. */
-function WalkLine({ pts }) {
+function WalkLine({ pts, label }) {
   if (pts.length < 2) return null;
   const [lx, ly] = pts[pts.length - 1], [px, py] = pts[pts.length - 2];
-  const ang = Math.atan2(ly - py, lx - px);
+  const a = Math.atan2(ly - py, lx - px), L = 10, W = 5;
+  const bx = lx - L * Math.cos(a), by = ly - L * Math.sin(a);
   return (
     <g>
       <circle cx={pts[0][0]} cy={pts[0][1]} r="4" className="walk" />
       <polyline className="walk" points={pts.map(p => p.join(",")).join(" ")} />
-      <Arrow x={lx} y={ly} angle={ang} />
-      <text className="walk-text" x={pts[0][0] + 8} y={pts[0][1] - 8}>UP</text>
+      <polygon points={`${lx},${ly} ${bx + W * Math.sin(a)},${by - W * Math.cos(a)} ${bx - W * Math.sin(a)},${by + W * Math.cos(a)}`} style={{ fill: "var(--walk)" }} />
+      <text className="walk-text" x={pts[0][0] + 8} y={pts[0][1] - 8}>{label}</text>
     </g>
   );
 }
 
-function ScaleBar({ s }) {
-  // pick a "nice" length that is 80–200 px long
-  const opts = [100, 200, 250, 500, 1000, 2000, 5000];
-  const len = opts.find(l => l * s >= 80) ?? 5000;
-  const px = len * s, x = AREA.x0 - 60, y = TITLE_Y - 22;
+/** Scale bar matching the grid: one major division when it fits, otherwise a multiple of the minor. */
+function ScaleBar({ v, units }) {
+  const s = v.s;
+  const { minor, major } = gridSpec(s, units);
+  const len = [major, 2 * major, 5 * major, minor * 5, minor * 2, minor].find(l => l * s <= 260 && l * s >= 50) ?? major;
+  // start at the grid origin (0) so the bar reads "0 → 1 m"; fall back to the first grid line from the left
+  const px = len * s;
+  const startMm = v.pu(0) >= 20 && v.pu(0) + px <= VB_W - 60 ? 0 : Math.ceil(v.gu(24) / len - 1e-9) * len;
+  const x = v.pu(startMm), y = TITLE_Y - 22;
   return (
     <g>
       <line className="thin" x1={x} y1={y} x2={x + px} y2={y} strokeWidth="2" />
-      <line className="thin" x1={x} y1={y - 5} x2={x} y2={y + 5} />
-      <line className="thin" x1={x + px / 2} y1={y - 3} x2={x + px / 2} y2={y + 3} />
-      <line className="thin" x1={x + px} y1={y - 5} x2={x + px} y2={y + 5} />
-      <text className="num" x={x + px + 6} y={y + 4}>{len >= 1000 ? `${len / 1000} m` : `${len} mm`}</text>
+      {[0, px / 2, px].map((d, i) => <line key={i} className="thin" x1={x + d} y1={y - (i === 1 ? 3 : 5)} x2={x + d} y2={y + (i === 1 ? 3 : 5)} />)}
+      <text className="num" x={x} y={y - 8} textAnchor="middle">{gridLabel(startMm, units)}</text>
+      <text className="num" x={x + px} y={y - 8} textAnchor="middle">{gridLabel(startMm + len, units)}</text>
     </g>
   );
 }
 
-function TitleBlock({ result, view }) {
-  const failed = result.checks.filter(c => !c.pass && c.level === "required").length;
-  const title = `${STAIR_TYPES[result.type].label.toUpperCase()} STAIR — ${view === "plan" ? "PLAN" : "ELEVATION"}`;
-  const key = `${result.nSteps} risers × ${fmt(result.riser)} mm · ${result.treads} treads · going ${fmt(result.going)} mm · ${fmt(result.angle)}° · 2R+G ${fmt(result.formula, 0)} mm`;
+function TitleBlock({ r, view, s, showGrid }) {
+  const { t, L } = useI18n();
+  const g = s ? gridSpec(s, L.units) : null;
+  const gridText = g && showGrid ? ` · ${t("d_grid", { a: gridLabel(g.minor, L.units), b: gridLabel(g.major, L.units) })}` : "";
+  const winder = r.type === "lwinder" || r.type === "uwinder";
+  const typeName = t(`fam_${FAMILY_OF[r.type]}`) + (winder ? ` · ${t("variant_winders")}` : r.type === "straightLanding" ? ` · ${t("variant_midLanding")}` : "");
+  const viewName = view === "plan" ? t("d_plan") : winder ? t("d_developed") : t("d_elevation");
   return (
     <g>
       <rect className="title-bg" x={20} y={TITLE_Y} width={VB_W - 40} height={62} rx={6} />
-      <text className="t-title" x={36} y={TITLE_Y + 24}>{title}</text>
-      <text className="t-sub" x={36} y={TITLE_Y + 46}>{result.code.citation} · all dimensions in mm</text>
-      <text className="t-key" x={VB_W - 36} y={TITLE_Y + 24} textAnchor="end">{key}</text>
-      <text className={failed ? "fail" : "ok"} x={VB_W - 36} y={TITLE_Y + 47} textAnchor="end">
-        {failed ? `✗ ${failed} code violation${failed > 1 ? "s" : ""}` : "✓ Code compliant"}
+      <text className="t-title" x={36} y={TITLE_Y + 24}>{t("d_title", { type: typeName.toUpperCase(), view: viewName })}</text>
+      <text className="t-sub" x={36} y={TITLE_Y + 46}>{r.code.citation} · {t("d_units", { u: L.units === "in" ? "inches" : "mm" })}{gridText}</text>
+      <text className="t-key" x={VB_W - 36} y={TITLE_Y + 24} textAnchor="end">
+        {t("d_key", { n: r.nSteps, R: r.riser, t: r.treads, G: r.going, a: r.angle })}
+      </text>
+      <text className={r.failed ? "fail" : "ok"} x={VB_W - 36} y={TITLE_Y + 47} textAnchor="end">
+        {r.failed ? t("d_fail", { n: r.failed }) : t("d_ok")}
       </text>
     </g>
   );
 }
 
-function Frame({ children, result, view, s }) {
+function Frame({ children, r, view, v, theme }) {
+  const { L, showGrid = true } = useI18n();
+  const s = v?.s;
   return (
-    <svg className="bp" viewBox={`0 0 ${VB_W} ${VB_H}`} preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg"
-      role="img" aria-label={result ? `${result.type} stair ${view}` : "Blueprint"}>
+    <svg className={`bp${theme === "light" ? " light" : ""}`} viewBox={`0 0 ${VB_W} ${VB_H}`} preserveAspectRatio="xMidYMid meet"
+      xmlns="http://www.w3.org/2000/svg" role="img" aria-label={r ? `${r.type} ${view}` : "drawing"}>
       <style>{STYLE}</style>
       <defs>
         <pattern id="bp-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -186,18 +264,16 @@ function Frame({ children, result, view, s }) {
         </pattern>
       </defs>
       <rect className="bg" width={VB_W} height={VB_H} />
-      {[...Array(Math.ceil(VB_W / 40))].map((_, i) => <line key={`v${i}`} className="grid" x1={i * 40} y1={0} x2={i * 40} y2={TITLE_Y - 8} />)}
-      {[...Array(Math.ceil((TITLE_Y - 8) / 40))].map((_, i) => <line key={`h${i}`} className="grid" x1={0} y1={i * 40} x2={VB_W} y2={i * 40} />)}
+      {v && showGrid && <MeasureGrid v={v} units={L.units} />}
       {children}
-      {s && <ScaleBar s={s} />}
-      {result && <TitleBlock result={result} view={view} />}
+      {v && <ScaleBar v={v} units={L.units} />}
+      {r && <TitleBlock r={r} view={view} s={s} showGrid={showGrid} />}
     </svg>
   );
 }
 
-// ─── Shared shapes ───────────────────────────────────────────────────────────
+// ─── Flights in elevation ────────────────────────────────────────────────────
 
-/** Elevation profile of a flight: points from the bottom of the first riser up to the top of the last riser. */
 function flightProfile(x0, y0, risers, R, G, dir = 1) {
   const pts = [[x0, y0]];
   for (let i = 1; i <= risers; i++) {
@@ -208,11 +284,9 @@ function flightProfile(x0, y0, risers, R, G, dir = 1) {
   return pts;
 }
 
-/** Closed section of a flight with a waist (soffit) parallel to the pitch line. */
 function flightSection(x0, y0, risers, R, G, dir = 1, waist = 150) {
   const prof = flightProfile(x0, y0, risers, R, G, dir);
   const tan = R / G, cos = Math.cos(Math.atan(tan));
-  // soffit: y = y0 + R + |x − x0|·tan − waist / cos
   const run = (risers - 1) * G;
   const soffitAt = d => y0 + R + d * tan - waist / cos;
   const dStart = Math.max(0, (waist / cos - R) / tan);
@@ -220,51 +294,57 @@ function flightSection(x0, y0, risers, R, G, dir = 1, waist = 150) {
   return [...prof, [top[0], Math.max(y0, soffitAt(run))], [x0 + dir * dStart, y0]];
 }
 
+/** A flight in elevation: solid section for closed risers, separate treads on a stringer for open risers. */
+function FlightElev({ v, x0, y0, risers, R, G, dir = 1, r, cls = "solid" }) {
+  if (r.risers !== "open") return <polygon className={cls} points={v.P(flightSection(x0, y0, risers, R, G, dir))} />;
+  const T = r.treadThickness, nose = r.nosing, tan = R / G, run = (risers - 1) * G;
+  const top = d => y0 + R + d * tan + 40, bot = d => y0 + R + d * tan - 260;
+  const dEnd = Math.max(0, (260 - R) / tan);
+  const stringer = [[0, y0], [0, top(0)], [run, top(run)], [run, Math.max(y0, bot(run))], [dEnd, y0]].map(([d, y]) => [x0 + dir * d, y]);
+  return (
+    <g>
+      <polygon className="back" points={v.P(stringer)} opacity="0.8" />
+      {[...Array(risers - 1)].map((_, k) => {
+        const i = k + 1, a = (i - 1) * G - nose, b = i * G;
+        return <polygon key={i} className={cls} points={v.P([[x0 + dir * a, y0 + i * R], [x0 + dir * b, y0 + i * R], [x0 + dir * b, y0 + i * R - T], [x0 + dir * a, y0 + i * R - T]])} />;
+      })}
+    </g>
+  );
+}
+
 // ─── Elevations ──────────────────────────────────────────────────────────────
 
-function StraightElevation({ r }) {
+function StraightElevation({ r, theme }) {
+  const { t, L } = useI18n();
   const { nSteps: n, riser: R, going: G, totalRise: rise, totalRun: run, floorThickness: ft, code } = r;
   const slabT = Math.max(ft, 120);
-  const openStart = Math.min(Math.max(r.openingStart, -G), run);
-  const v = makeView({ minX: -Math.max(G, 400) - 300, maxX: run + 700, minY: -50, maxY: rise + 50 });
+  const left = -Math.max(G, 400) - 300;
+  const openStart = Math.min(Math.max(r.openingStart, left), run);
+  const v = makeView({ minX: left, maxX: run + 700, minY: -50, maxY: rise + 50 }, { focus: { minX: 0, maxX: run, minY: 0, maxY: rise } });
   const { X, Y, P, s } = v;
-  const sec = flightSection(0, 0, n, R, G);
-  const pitchX0 = -G, headroomX = openStart;
   const pitchY = x => R + x * R / G;
-  const k = Math.max(2, Math.ceil(n / 3)); // step used for the R / G detail dimensions
-
+  const k = Math.max(2, Math.ceil(n / 3));
   return (
-    <Frame result={r} view="elevation" s={s}>
-      {/* floors */}
-      <line className="floor" x1={X(-Math.max(G, 400) - 300)} y1={Y(0)} x2={X(run + 700)} y2={Y(0)} />
-      <polygon className="slab" points={P([[run, rise], [run + 700, rise], [run + 700, rise - slabT], [run, rise - slabT]])} />
-      {openStart > -Math.max(G, 400) - 300 && (
-        <polygon className="slab" points={P([[-Math.max(G, 400) - 300, rise], [openStart, rise], [openStart, rise - slabT], [-Math.max(G, 400) - 300, rise - slabT]])} />
-      )}
-      <text className="label" x={X(run + 350)} y={Y(rise) - 8} textAnchor="middle">UPPER FLOOR</text>
-      <text className="label" x={X(-Math.max(G, 400) - 280)} y={Y(0) - 8}>LOWER FLOOR</text>
-
-      {/* stair */}
-      <polygon className="solid" points={P(sec)} />
-      <line className="pitch" x1={X(pitchX0)} y1={Y(0)} x2={X(run)} y2={Y(rise)} />
-
-      {/* headroom */}
-      {headroomX > 0 && headroomX < run && (
-        <DimV x={X(headroomX)} y1={Y(pitchY(headroomX))} y2={Y(rise - ft)} text={`headroom ${fmt(code.headroomMin, 0)}`} right />
+    <Frame r={r} view="elevation" v={v} theme={theme}>
+      <line className="floor" x1={X(left)} y1={Y(0)} x2={X(run + 700)} y2={Y(0)} />
+      <polygon className="slab" points={P(rectPts(run, rise, run + 700, rise - slabT))} />
+      {openStart > left && <polygon className="slab" points={P(rectPts(left, rise, openStart, rise - slabT))} />}
+      <text className="label" x={X(run + 350)} y={Y(rise) - 8} textAnchor="middle">{t("d_upperFloor")}</text>
+      <text className="label" x={X(run + 350)} y={Y(0) - 8} textAnchor="middle">{t("d_lowerFloor")}</text>
+      <FlightElev v={v} x0={0} y0={0} risers={n} R={R} G={G} r={r} />
+      <line className="pitch" x1={X(-G)} y1={Y(0)} x2={X(run)} y2={Y(rise)} />
+      {openStart > 0 && openStart < run && (
+        <DimV x={X(openStart)} y1={Y(pitchY(openStart))} y2={Y(rise - ft)} text={`${t("d_headroom")} ${L(code.headroomMin)}`} right />
       )}
       {r.openingLength > 0 && (
-        <DimH x1={X(Math.max(openStart, -Math.max(G, 400) - 300))} x2={X(run)} y={Y(rise) - 26} ref1={Y(rise)} ref2={Y(rise)}
-          text={`min. opening ${fmt(Math.ceil(r.openingLength / 10) * 10, 0)}`} />
+        <DimH x1={X(openStart)} x2={X(run)} y={Y(rise) - 26} ref1={Y(rise)} ref2={Y(rise)}
+          text={`${t("d_minOpening")} ${L(Math.ceil(r.openingLength / 10) * 10)}`} />
       )}
-
-      {/* dimensions */}
-      <DimV x={X(-Math.max(G, 400) - 300) + 30} y1={Y(0)} y2={Y(rise)} ref1={X(0)} ref2={X(run)} text={`total rise ${fmt(rise, 0)}`} />
-      <DimH x1={X(0)} x2={X(run)} y={Y(0) + 34} ref1={Y(0)} ref2={Y(0)} text={`total going ${fmt(run, 0)}`} below />
-      <DimV x={X((k - 1) * G) - 14} y1={Y((k - 1) * R)} y2={Y(k * R)} text={`R ${fmt(R)}`} />
-      <DimH x1={X((k - 1) * G)} x2={X(k * G)} y={Y(k * R) - 22} ref1={Y(k * R)} ref2={Y(k * R)} text={`G ${fmt(G)}`} />
-      <AngleArc cx={X(pitchX0)} cy={Y(0)} angle={r.angle} r={Math.min(70, G * s * 1.3)} />
-
-      {/* riser numbers */}
+      <DimV x={X(left) + 30} y1={Y(0)} y2={Y(rise)} ref1={X(0)} ref2={X(run)} text={`${t("d_totalRise")} ${L(rise)}`} />
+      <DimH x1={X(0)} x2={X(run)} y={Y(0) + 34} ref1={Y(0)} ref2={Y(0)} text={`${t("d_totalGoing")} ${L(run)}`} below />
+      <DimV x={X((k - 1) * G) - 14} y1={Y((k - 1) * R)} y2={Y(k * R)} text={`R ${L(R, { digits: 1 })}`} />
+      <DimH x1={X((k - 1) * G)} x2={X(k * G)} y={Y(k * R) - 22} ref1={Y(k * R)} ref2={Y(k * R)} text={`G ${L(G, { digits: 1 })}`} />
+      <AngleArc cx={X(-G)} cy={Y(0)} angle={r.angle} r={Math.min(70, G * s * 1.3)} />
       {G * s > 18 && [...Array(n - 1)].map((_, i) => (
         <text key={i} className="num" x={X(i * G + G / 2)} y={Y((i + 1) * R) + 13} textAnchor="middle">{i + 1}</text>
       ))}
@@ -272,234 +352,341 @@ function StraightElevation({ r }) {
   );
 }
 
-function LShapedElevation({ r }) {
-  const { riser: R, going1: g1, totalRise: rise, run1, landingDepth: L, stairWidth: w, stepsF1: n1, stepsF2: n2, landingHeight: H1 } = r;
-  const x2a = run1 + L - w, x2b = run1 + L;
-  const v = makeView({ minX: -500, maxX: run1 + L + 500, minY: -50, maxY: rise + 50 });
+function StraightLandingElevation({ r, theme }) {
+  const { t, L } = useI18n();
+  const { riser: R, going1: g1, going2: g2, totalRise: rise, run1, run2, landingDepth: Ld, stepsF1: n1, stepsF2: n2, landingHeight: H1 } = r;
+  const x2 = run1 + Ld, end = x2 + run2;
+  const v = makeView({ minX: -500, maxX: end + 600, minY: -50, maxY: rise + 50 }, { focus: { minX: 0, maxX: end, minY: 0, maxY: rise } });
   const { X, Y, P, s } = v;
-  const sec = flightSection(0, 0, n1, R, g1);
-  const slabT = 160;
-
   return (
-    <Frame result={r} view="elevation" s={s}>
-      <line className="floor" x1={X(-500)} y1={Y(0)} x2={X(run1 + L + 500)} y2={Y(0)} />
-      {/* flight 2 seen end-on (runs away from the viewer) */}
-      <rect className="back" x={X(x2a)} y={Y(rise)} width={(x2b - x2a) * s} height={(rise - H1) * s} />
-      {[...Array(n2 - 1)].map((_, i) => (
-        <line key={i} className="back-line" x1={X(x2a)} x2={X(x2b)} y1={Y(H1 + (i + 1) * R)} y2={Y(H1 + (i + 1) * R)} />
-      ))}
-      <polygon className="slab" points={P([[x2a, rise], [run1 + L + 500, rise], [run1 + L + 500, rise - slabT], [x2a, rise - slabT]])} opacity="0.6" />
-      <text className="label" x={X((x2a + x2b) / 2)} y={Y((H1 + rise) / 2)} textAnchor="middle">FLIGHT 2 →</text>
-      {/* flight 1 + landing */}
-      <polygon className="solid" points={P(sec)} />
-      <polygon className="landing" points={P([[run1, H1], [run1 + L, H1], [run1 + L, H1 - 180], [run1, H1 - 180]])} />
+    <Frame r={r} view="elevation" v={v} theme={theme}>
+      <line className="floor" x1={X(-500)} y1={Y(0)} x2={X(end + 600)} y2={Y(0)} />
+      <polygon className="slab" points={P(rectPts(end, rise, end + 600, rise - 200))} />
+      <text className="label" x={X(end + 300)} y={Y(rise) - 8} textAnchor="middle">{t("d_upperFloor")}</text>
+      <FlightElev v={v} x0={0} y0={0} risers={n1} R={R} G={g1} r={r} />
+      <polygon className="landing" points={P(rectPts(run1, H1, x2, H1 - 180))} />
+      <text className="label" x={X(run1 + Ld / 2)} y={Y(H1 - 90) + 4} textAnchor="middle">{t("d_landing")}</text>
+      <FlightElev v={v} x0={x2} y0={H1} risers={n2} R={R} G={g2} r={r} />
       <line className="pitch" x1={X(-g1)} y1={Y(0)} x2={X(run1)} y2={Y(H1)} />
-      <text className="label" x={X(run1 + L / 2)} y={Y(H1 - 90) + 4} textAnchor="middle">LANDING</text>
-      {/* dims */}
-      <DimV x={X(-500) + 30} y1={Y(0)} y2={Y(rise)} ref1={X(0)} ref2={X(x2a)} text={`total rise ${fmt(rise, 0)}`} />
-      <DimV x={X(run1 + L) + 40} y1={Y(0)} y2={Y(H1)} ref2={X(run1 + L)} text={`${n1} × ${fmt(R)} = ${fmt(H1, 0)}`} right />
-      <DimV x={X(run1 + L) + 40} y1={Y(H1)} y2={Y(rise)} ref2={X(x2b)} text={`${n2} × ${fmt(R)}`} right />
-      <DimH x1={X(0)} x2={X(run1)} y={Y(0) + 34} ref1={Y(0)} ref2={Y(H1 - 180)} text={`flight 1 ${fmt(run1, 0)}`} below />
-      <DimH x1={X(run1)} x2={X(run1 + L)} y={Y(0) + 34} ref2={Y(H1 - 180)} text={`landing ${fmt(L, 0)}`} below />
+      <line className="pitch" x1={X(x2 - g2)} y1={Y(H1)} x2={X(end)} y2={Y(rise)} />
+      <DimV x={X(-500) + 30} y1={Y(0)} y2={Y(rise)} ref1={X(0)} ref2={X(end)} text={`${t("d_totalRise")} ${L(rise)}`} />
+      <DimV x={X(end + 600) - 30} y1={Y(0)} y2={Y(H1)} ref2={X(x2)} text={`${n1} × ${L(R, { digits: 1 })}`} right />
+      <DimV x={X(end + 600) - 30} y1={Y(H1)} y2={Y(rise)} ref2={X(end)} text={`${n2} × ${L(R, { digits: 1 })}`} right />
+      <DimH x1={X(0)} x2={X(run1)} y={Y(0) + 34} ref1={Y(0)} ref2={Y(H1 - 180)} text={`${t("d_flight")} 1 ${L(run1)}`} below />
+      <DimH x1={X(run1)} x2={X(x2)} y={Y(0) + 34} ref2={Y(H1 - 180)} text={`${t("d_landing").toLowerCase()} ${L(Ld)}`} below />
+      <DimH x1={X(x2)} x2={X(end)} y={Y(0) + 34} ref2={Y(H1)} text={`${t("d_flight")} 2 ${L(run2)}`} below />
       <AngleArc cx={X(-g1)} cy={Y(0)} angle={r.angle} r={Math.min(70, g1 * s * 1.3)} />
     </Frame>
   );
 }
 
-function UShapedElevation({ r }) {
-  const { riser: R, going: G, totalRise: rise, run1, run2, landingDepth: L, stepsF1: n1, stepsF2: n2, landingHeight: H1 } = r;
-  const minX = Math.min(0, run1 - run2) - 600;
-  const v = makeView({ minX, maxX: run1 + L + 500, minY: -50, maxY: rise + 50 });
+function LShapedElevation({ r, theme }) {
+  const { t, L } = useI18n();
+  const { riser: R, going1: g1, totalRise: rise, run1, landingDepth: Ld, stairWidth: w, stepsF1: n1, stepsF2: n2, landingHeight: H1 } = r;
+  const x2a = run1 + Ld - w, x2b = run1 + Ld;
+  const v = makeView({ minX: -500, maxX: x2b + 500, minY: -50, maxY: rise + 50 }, { focus: { minX: 0, maxX: x2b, minY: 0, maxY: rise } });
   const { X, Y, P, s } = v;
-  const sec1 = flightSection(0, 0, n1, R, G);
-  const sec2 = flightSection(run1, H1, n2, R, G, -1);
-  const topX = run1 - run2;
-
   return (
-    <Frame result={r} view="elevation" s={s}>
-      <line className="floor" x1={X(minX)} y1={Y(0)} x2={X(run1 + L + 500)} y2={Y(0)} />
-      {/* flight 2 (behind) */}
-      <polygon className="back" points={P(sec2)} />
-      <polygon className="slab" points={P([[minX, rise], [topX, rise], [topX, rise - 200], [minX, rise - 200]])} />
-      <text className="label" x={X(minX) + 10} y={Y(rise) - 8}>UPPER FLOOR</text>
-      {/* flight 1 + landing (front) */}
-      <polygon className="solid" points={P(sec1)} />
-      <polygon className="landing" points={P([[run1, H1], [run1 + L, H1], [run1 + L, H1 - 180], [run1, H1 - 180]])} />
-      <text className="label" x={X(run1 + L / 2)} y={Y(H1 - 90) + 4} textAnchor="middle">LANDING</text>
+    <Frame r={r} view="elevation" v={v} theme={theme}>
+      <line className="floor" x1={X(-500)} y1={Y(0)} x2={X(x2b + 500)} y2={Y(0)} />
+      <polygon className="back" points={P(rectPts(x2a, H1, x2b, rise))} />
+      {[...Array(n2 - 1)].map((_, i) => <line key={i} className="back-line" x1={X(x2a)} x2={X(x2b)} y1={Y(H1 + (i + 1) * R)} y2={Y(H1 + (i + 1) * R)} />)}
+      <polygon className="slab" points={P(rectPts(x2a, rise, x2b + 500, rise - 160))} opacity="0.6" />
+      <text className="label" x={X((x2a + x2b) / 2)} y={Y((H1 + rise) / 2)} textAnchor="middle">{t("d_flightN", { n: 2 })}</text>
+      <text className="num" x={X((x2a + x2b) / 2)} y={Y((H1 + rise) / 2) + 16} textAnchor="middle">{t("d_away")}</text>
+      <FlightElev v={v} x0={0} y0={0} risers={n1} R={R} G={g1} r={r} />
+      <polygon className="landing" points={P(rectPts(run1, H1, x2b, H1 - 180))} />
+      <line className="pitch" x1={X(-g1)} y1={Y(0)} x2={X(run1)} y2={Y(H1)} />
+      <text className="label" x={X(run1 + Ld / 2)} y={Y(H1 - 90) + 4} textAnchor="middle">{t("d_landing")}</text>
+      <DimV x={X(-500) + 30} y1={Y(0)} y2={Y(rise)} ref1={X(0)} ref2={X(x2a)} text={`${t("d_totalRise")} ${L(rise)}`} />
+      <DimV x={X(x2b) + 40} y1={Y(0)} y2={Y(H1)} ref2={X(x2b)} text={`${n1} × ${L(R, { digits: 1 })}`} right />
+      <DimV x={X(x2b) + 40} y1={Y(H1)} y2={Y(rise)} ref2={X(x2b)} text={`${n2} × ${L(R, { digits: 1 })}`} right />
+      <DimH x1={X(0)} x2={X(run1)} y={Y(0) + 34} ref1={Y(0)} ref2={Y(H1 - 180)} text={`${t("d_flight")} 1 ${L(run1)}`} below />
+      <DimH x1={X(run1)} x2={X(x2b)} y={Y(0) + 34} ref2={Y(H1 - 180)} text={`${t("d_landing").toLowerCase()} ${L(Ld)}`} below />
+      <AngleArc cx={X(-g1)} cy={Y(0)} angle={r.angle} r={Math.min(70, g1 * s * 1.3)} />
+    </Frame>
+  );
+}
+
+function UShapedElevation({ r, theme }) {
+  const { t, L } = useI18n();
+  const { riser: R, going: G, totalRise: rise, run1, run2, landingDepth: Ld, stepsF1: n1, stepsF2: n2, landingHeight: H1 } = r;
+  const minX = Math.min(0, run1 - run2) - 600;
+  const v = makeView({ minX, maxX: run1 + Ld + 500, minY: -50, maxY: rise + 50 }, { focus: { minX: Math.min(0, run1 - run2), maxX: run1 + Ld, minY: 0, maxY: rise } });
+  const { X, Y, P, s } = v;
+  const topX = run1 - run2;
+  return (
+    <Frame r={r} view="elevation" v={v} theme={theme}>
+      <line className="floor" x1={X(minX)} y1={Y(0)} x2={X(run1 + Ld + 500)} y2={Y(0)} />
+      <FlightElev v={v} x0={run1} y0={H1} risers={n2} R={R} G={G} dir={-1} r={r} cls="back" />
+      <polygon className="slab" points={P(rectPts(minX, rise, topX, rise - 200))} />
+      <text className="label" x={X(minX) + 10} y={Y(rise) - 8}>{t("d_upperFloor")}</text>
+      <FlightElev v={v} x0={0} y0={0} risers={n1} R={R} G={G} r={r} />
+      <polygon className="landing" points={P(rectPts(run1, H1, run1 + Ld, H1 - 180))} />
+      <text className="label" x={X(run1 + Ld / 2)} y={Y(H1 - 90) + 4} textAnchor="middle">{t("d_landing")}</text>
       <line className="pitch" x1={X(-G)} y1={Y(0)} x2={X(run1)} y2={Y(H1)} />
-      {/* dims */}
-      <DimV x={X(minX) + 30} y1={Y(0)} y2={Y(rise)} ref1={X(0)} ref2={X(minX)} text={`total rise ${fmt(rise, 0)}`} />
-      <DimV x={X(run1 + L) + 40} y1={Y(0)} y2={Y(H1)} ref2={X(run1 + L)} text={`${n1} × ${fmt(R)} = ${fmt(H1, 0)}`} right />
-      <DimV x={X(run1 + L) + 40} y1={Y(H1)} y2={Y(rise)} ref2={X(run1)} text={`${n2} × ${fmt(R)}`} right />
-      <DimH x1={X(0)} x2={X(run1)} y={Y(0) + 34} ref1={Y(0)} ref2={Y(H1 - 180)} text={`flight 1 ${fmt(run1, 0)}`} below />
-      <DimH x1={X(run1)} x2={X(run1 + L)} y={Y(0) + 34} ref2={Y(H1 - 180)} text={`landing ${fmt(L, 0)}`} below />
-      <DimH x1={X(topX)} x2={X(run1)} y={Y(rise) - 26} ref1={Y(rise)} ref2={Y(H1 + R)} text={`flight 2 ${fmt(run2, 0)}`} />
+      <DimV x={X(minX) + 30} y1={Y(0)} y2={Y(rise)} ref1={X(0)} ref2={X(minX)} text={`${t("d_totalRise")} ${L(rise)}`} />
+      <DimV x={X(run1 + Ld) + 40} y1={Y(0)} y2={Y(H1)} ref2={X(run1 + Ld)} text={`${n1} × ${L(R, { digits: 1 })}`} right />
+      <DimV x={X(run1 + Ld) + 40} y1={Y(H1)} y2={Y(rise)} ref2={X(run1)} text={`${n2} × ${L(R, { digits: 1 })}`} right />
+      <DimH x1={X(0)} x2={X(run1)} y={Y(0) + 34} ref1={Y(0)} ref2={Y(H1 - 180)} text={`${t("d_flight")} 1 ${L(run1)}`} below />
+      <DimH x1={X(run1)} x2={X(run1 + Ld)} y={Y(0) + 34} ref2={Y(H1 - 180)} text={`${t("d_landing").toLowerCase()} ${L(Ld)}`} below />
+      <DimH x1={X(topX)} x2={X(run1)} y={Y(rise) - 26} ref1={Y(rise)} ref2={Y(H1 + R)} text={`${t("d_flight")} 2 ${L(run2)}`} />
       <AngleArc cx={X(-G)} cy={Y(0)} angle={r.angle} r={Math.min(70, G * s * 1.3)} />
     </Frame>
   );
 }
 
-function SpiralElevation({ r }) {
-  const { riser: R, treads, degPerStep: th, outerRadius: ro, innerRadius: ri, totalRise: rise } = r;
-  const T = 40;
-  const v = makeView({ minX: -ro - 600, maxX: ro + 600, minY: -50, maxY: rise + 1000 });
-  const side = Math.cos(treads * th * Math.PI / 180) >= 0 ? 1 : -1; // the stair arrives on this side
+/** Winder stairs: section developed (unrolled) along the walkline. */
+function DevelopedSection({ r, theme }) {
+  const { t, L } = useI18n();
+  const { nSteps: n, riser: R, going: G, totalRise: rise, walklineLength: Lw, winder } = r;
+  const v = makeView({ minX: -Math.max(G, 400) - 300, maxX: Lw + 600, minY: -50, maxY: rise + 50 }, { focus: { minX: 0, maxX: Lw, minY: 0, maxY: rise } });
+  const { X, Y, P, s } = v;
+  // treads whose narrow end differs from the walkline going are the tapered (winder) treads
+  const tapered = winder.narrow.map((g, k) => (Math.abs(g - G) > 1 ? k : -1)).filter(k => k >= 0);
+  const zone = tapered.length ? [tapered[0] * G, (tapered[tapered.length - 1] + 1) * G] : null;
+  const left = -Math.max(G, 400) - 300;
+  return (
+    <Frame r={r} view="elevation" v={v} theme={theme}>
+      {zone && <rect className="zone" x={X(zone[0])} y={Y(rise + 40)} width={(zone[1] - zone[0]) * s} height={(rise + 40) * s} />}
+      {zone && <text className="dim-text" x={X((zone[0] + zone[1]) / 2)} y={Y(rise + 40) + 16} textAnchor="middle">{t("d_winders")}</text>}
+      <line className="floor" x1={X(left)} y1={Y(0)} x2={X(Lw + 600)} y2={Y(0)} />
+      <polygon className="slab" points={P(rectPts(Lw, rise, Lw + 600, rise - 200))} />
+      <text className="label" x={X(Lw + 300)} y={Y(rise) - 8} textAnchor="middle">{t("d_upperFloor")}</text>
+      <FlightElev v={v} x0={0} y0={0} risers={n} R={R} G={G} r={r} />
+      <line className="pitch" x1={X(-G)} y1={Y(0)} x2={X(Lw)} y2={Y(rise)} />
+      <DimV x={X(left) + 30} y1={Y(0)} y2={Y(rise)} ref1={X(0)} ref2={X(Lw)} text={`${t("d_totalRise")} ${L(rise)}`} />
+      <DimH x1={X(0)} x2={X(Lw)} y={Y(0) + 34} ref1={Y(0)} ref2={Y(0)} text={`${t("d_walkline")} ${L(Lw)} = ${n - 1} × ${L(G, { digits: 1 })}`} below />
+      <AngleArc cx={X(-G)} cy={Y(0)} angle={r.angle} r={Math.min(70, G * s * 1.3)} />
+      {G * s > 18 && [...Array(n - 1)].map((_, i) => (
+        <text key={i} className="num" x={X(i * G + G / 2)} y={Y((i + 1) * R) + 13} textAnchor="middle">{i + 1}</text>
+      ))}
+    </Frame>
+  );
+}
+
+function SpiralElevation({ r, theme }) {
+  const { t, L } = useI18n();
+  const { riser: R, treads, degPerStep: th, outerRadius: ro, innerRadius: ri, totalRise: rise, treadThickness: T } = r;
+  const mirror = r.hand === "left" ? -1 : 1;
+  const v = makeView({ minX: -ro - 600, maxX: ro + 600, minY: -50, maxY: rise + 1000 }, { focus: { minX: -ro, maxX: ro, minY: 0, maxY: rise } });
   const { X, Y, s } = v;
   const rad = d => d * Math.PI / 180;
+  const side = Math.cos(rad(treads * th)) >= 0 ? 1 : -1;
   const treadsGeo = [...Array(treads)].map((_, i) => {
     const a0 = rad(i * th), a1 = rad((i + 1) * th);
     const xs = [ri * Math.cos(a0), ro * Math.cos(a0), ri * Math.cos(a1), ro * Math.cos(a1)];
-    // the arc may pass through angle 0 or π where x is extreme
-    for (const k of [0, Math.PI, 2 * Math.PI, 3 * Math.PI, 4 * Math.PI]) {
-      if (k > a0 && k < a1) xs.push(ro * Math.cos(k));
-    }
-    const depth = Math.sin((a0 + a1) / 2); // > 0 = in front
-    return { i, x0: Math.min(...xs), x1: Math.max(...xs), y: (i + 1) * R, depth };
+    for (let k = 0; k <= 8; k++) if (k * Math.PI > a0 && k * Math.PI < a1) xs.push(ro * Math.cos(k * Math.PI));
+    return { i, x0: Math.min(...xs), x1: Math.max(...xs), y: (i + 1) * R, depth: mirror * Math.sin((a0 + a1) / 2) };
   }).sort((a, b) => a.depth - b.depth);
   const rail = [...Array(Math.ceil(treads * th / 5) + 1)].map((_, k) => {
-    const a = rad(k * 5);
     const y = (k * 5 / th) * R + R + 900;
-    return [X(ro * Math.cos(a)), Y(Math.min(y, rise + 900))];
+    return `${X(ro * Math.cos(rad(k * 5)))},${Y(Math.min(y, rise + 900))}`;
   });
-
   return (
-    <Frame result={r} view="elevation" s={s}>
+    <Frame r={r} view="elevation" v={v} theme={theme}>
       <line className="floor" x1={X(-ro - 600)} y1={Y(0)} x2={X(ro + 600)} y2={Y(0)} />
       <rect className="back" x={X(-ri)} y={Y(rise + 900)} width={2 * ri * s} height={(rise + 900) * s} />
-      {treadsGeo.map(t => (
-        <rect key={t.i} className={t.depth >= 0 ? "solid" : "back"} x={X(t.x0)} y={Y(t.y)} width={(t.x1 - t.x0) * s} height={Math.max(T * s, 2)} />
+      {treadsGeo.map(g => (
+        <rect key={g.i} className={g.depth >= 0 ? "solid" : "back"} x={X(g.x0)} y={Y(g.y)} width={(g.x1 - g.x0) * s} height={Math.max(T * s, 2)} />
       ))}
-      <polyline className="thin" points={rail.map(([x, y]) => `${x},${y}`).join(" ")} strokeDasharray="4 3" />
-      <polygon className="slab" points={v.P([[side * ro, rise], [side * (ro + 600), rise], [side * (ro + 600), rise - 200], [side * ro, rise - 200]])} />
-      <text className="label" x={X(side * (ro + 300))} y={Y(rise) - 8} textAnchor="middle">UPPER FLOOR</text>
-      <text className="label" x={X(-side * ro) + (side > 0 ? -8 : 8)} y={Y(rise + 600)} textAnchor={side > 0 ? "end" : "start"}>HANDRAIL ≈ 900</text>
-      <DimV x={X(-ro - 600) + 30} y1={Y(0)} y2={Y(rise)} ref1={X(-ro)} ref2={X(side > 0 ? -ro : -ro - 600)} text={`total rise ${fmt(rise, 0)}`} />
-      <DimV x={X(ro) + 60} y1={Y(0)} y2={Y(R)} text={`R ${fmt(R)}`} right />
-      <DimH x1={X(-ro)} x2={X(ro)} y={Y(0) + 34} ref1={Y(0)} ref2={Y(0)} text={`Ø ${fmt(2 * ro, 0)}`} below />
+      <polyline className="thin" points={rail.join(" ")} strokeDasharray="4 3" />
+      <polygon className="slab" points={v.P(rectPts(side * ro, rise, side * (ro + 600), rise - 200))} />
+      <text className="label" x={X(side * (ro + 300))} y={Y(rise) - 8} textAnchor="middle">{t("d_upperFloor")}</text>
+      <text className="label" x={X(-side * ro) + (side > 0 ? -8 : 8)} y={Y(rise + 600)} textAnchor={side > 0 ? "end" : "start"}>{t("d_handrail")}</text>
+      <DimV x={X(-ro - 600) + 30} y1={Y(0)} y2={Y(rise)} ref1={X(-ro)} text={`${t("d_totalRise")} ${L(rise)}`} />
+      <DimV x={X(ro) + 60} y1={Y(0)} y2={Y(R)} text={`R ${L(R, { digits: 1 })}`} right />
+      <DimH x1={X(-ro)} x2={X(ro)} y={Y(0) + 34} ref1={Y(0)} ref2={Y(0)} text={`Ø ${L(2 * ro)}`} below />
     </Frame>
   );
 }
 
 // ─── Plans ───────────────────────────────────────────────────────────────────
 
-function treadLines(X, Y, { x0, z0, w, count, G, axis = "x", dir = 1, cls = "tread-line" }) {
+function treadLines(v, { x0, z0, w, count, G, axis = "x", dir = 1 }) {
+  const { X, Y } = v;
   return [...Array(Math.max(0, count))].map((_, i) => {
     const d = (i + 1) * G * dir;
     return axis === "x"
-      ? <line key={`${x0}-${z0}-${i}`} className={cls} x1={X(x0 + d)} x2={X(x0 + d)} y1={Y(z0)} y2={Y(z0 + w)} />
-      : <line key={`${x0}-${z0}-${i}`} className={cls} y1={Y(z0 + d)} y2={Y(z0 + d)} x1={X(x0)} x2={X(x0 + w)} />;
+      ? <line key={`${x0}-${z0}-${i}`} className="tread-line" x1={X(x0 + d)} x2={X(x0 + d)} y1={Y(z0)} y2={Y(z0 + w)} />
+      : <line key={`${x0}-${z0}-${i}`} className="tread-line" y1={Y(z0 + d)} y2={Y(z0 + d)} x1={X(x0)} x2={X(x0 + w)} />;
   });
 }
 
-function StraightPlan({ r }) {
+/** Horizontal dimension placed outside an edge at plan z = zEdge, on the side of decreasing (side −1) or increasing z. */
+function PlanDimH({ v, x1, x2, zEdge, side, dist = 32, text }) {
+  const yEdge = v.Y(zEdge);
+  const sy = side * (v.dirZ ?? 1);
+  return <DimH x1={v.X(x1)} x2={v.X(x2)} y={yEdge + sy * dist} ref1={yEdge} ref2={yEdge} text={text} below={sy > 0} />;
+}
+
+function StraightPlan({ r, theme }) {
+  const { t, L } = useI18n();
   const { going: G, totalRun: run, stairWidth: w, treads } = r;
-  const v = makeView({ minX: -300, maxX: run + 600, minY: -300, maxY: w + 300 }, { yUp: false });
-  const { X, Y, s } = v;
+  const v = makePlanView({ minX: -300, maxX: run + 600, minZ: -300, maxZ: w + 300 }, "right", w, { minX: 0, maxX: run, minZ: 0, maxZ: w });
+  const { X, Y, P, s } = v;
   return (
-    <Frame result={r} view="plan" s={s}>
-      <rect className="solid" x={X(0)} y={Y(0)} width={run * s} height={w * s} />
-      {treadLines(X, Y, { x0: 0, z0: 0, w, count: treads - 1, G })}
-      <rect className="slab" x={X(run)} y={Y(-150)} width={600 * s} height={(w + 300) * s} opacity="0.6" />
-      <text className="label" x={X(run + 300)} y={Y(w / 2) + 4} textAnchor="middle">UPPER FLOOR</text>
-      {G * s > 16 && [...Array(treads)].map((_, i) => (
-        <text key={i} className="num" x={X(i * G + G / 2)} y={Y(w) - 6} textAnchor="middle">{i + 1}</text>
-      ))}
-      <WalkLine pts={[[X(G * 0.3), Y(w / 2)], [X(run - G * 0.3), Y(w / 2)]]} />
-      <DimH x1={X(0)} x2={X(run)} y={Y(w) + 36} ref1={Y(w)} ref2={Y(w)} text={`total going ${fmt(run, 0)} = ${treads} × ${fmt(G)}`} below />
-      <DimV x={X(0) - 30} y1={Y(0)} y2={Y(w)} ref1={X(0)} ref2={X(0)} text={`width ${fmt(w, 0)}`} />
+    <Frame r={r} view="plan" v={v} theme={theme}>
+      <polygon className="solid" points={P(rectPts(0, 0, run, w))} />
+      {treadLines(v, { x0: 0, z0: 0, w, count: treads - 1, G })}
+      <polygon className="slab" points={P(rectPts(run, -150, run + 600, w + 150))} opacity="0.6" />
+      <text className="label" x={X(run + 300)} y={Y(w / 2) + 4} textAnchor="middle">{t("d_upperFloor")}</text>
+      {G * s > 16 && [...Array(treads)].map((_, i) => <text key={i} className="num" x={X(i * G + G / 2)} y={Y(w) - 6} textAnchor="middle">{i + 1}</text>)}
+      <WalkLine pts={[[X(G * 0.3), Y(w / 2)], [X(run - G * 0.3), Y(w / 2)]]} label={t("d_up")} />
+      <PlanDimH v={v} x1={0} x2={run} zEdge={w} side={1} dist={36} text={`${t("d_totalGoing")} ${L(run)} = ${treads} × ${L(G, { digits: 1 })}`} />
+      <DimV x={X(0) - 30} y1={Y(0)} y2={Y(w)} ref1={X(0)} ref2={X(0)} text={`${t("d_width")} ${L(w)}`} />
       {r.openingLength > 0 && (
-        <DimH x1={X(Math.max(r.openingStart, -300))} x2={X(run)} y={Y(0) - 24} ref1={Y(0)} ref2={Y(0)}
-          text={`min. floor opening ${fmt(Math.ceil(r.openingLength / 10) * 10, 0)}`} />
+        <PlanDimH v={v} x1={Math.max(r.openingStart, -300)} x2={run} zEdge={0} side={-1} dist={24}
+          text={`${t("d_minOpening")} ${L(Math.ceil(r.openingLength / 10) * 10)}`} />
       )}
     </Frame>
   );
 }
 
-function LShapedPlan({ r }) {
-  const { going1: g1, going2: g2, run1, run2, landingDepth: L, stairWidth: w, treads1: t1, treads2: t2 } = r;
-  const x2a = run1 + L - w;
-  const v = makeView({ minX: -300, maxX: run1 + L + 350, minY: -300, maxY: w + run2 + 600 }, { yUp: false });
-  const { X, Y, s } = v;
+function StraightLandingPlan({ r, theme }) {
+  const { t, L } = useI18n();
+  const { going1: g1, going2: g2, run1, run2, landingDepth: Ld, stairWidth: w, treads1: t1, treads2: t2 } = r;
+  const x2 = run1 + Ld, end = x2 + run2;
+  const v = makePlanView({ minX: -300, maxX: end + 600, minZ: -300, maxZ: w + 300 }, "right", w, { minX: 0, maxX: end, minZ: 0, maxZ: w });
+  const { X, Y, P, s } = v;
   return (
-    <Frame result={r} view="plan" s={s}>
-      <rect className="solid" x={X(0)} y={Y(0)} width={run1 * s} height={w * s} />
-      {treadLines(X, Y, { x0: 0, z0: 0, w, count: t1 - 1, G: g1 })}
-      <rect className="landing" x={X(run1)} y={Y(0)} width={L * s} height={w * s} />
-      <text className="label" x={X(run1 + L / 2)} y={Y(w / 2) - 10} textAnchor="middle">LANDING</text>
-      <rect className="solid" x={X(x2a)} y={Y(w)} width={w * s} height={run2 * s} />
-      {treadLines(X, Y, { x0: x2a, z0: w, w, count: t2 - 1, G: g2, axis: "z" })}
-      <rect className="slab" x={X(x2a - 150)} y={Y(w + run2)} width={(w + 300) * s} height={450 * s} opacity="0.6" />
-      <text className="label" x={X(x2a + w / 2)} y={Y(w + run2 + 260)} textAnchor="middle">UPPER FLOOR</text>
-      <WalkLine pts={[[X(g1 * 0.3), Y(w / 2)], [X(x2a + w / 2), Y(w / 2)], [X(x2a + w / 2), Y(w + run2 - g2 * 0.3)]]} />
-      <DimH x1={X(0)} x2={X(run1)} y={Y(0) - 30} ref1={Y(0)} ref2={Y(0)} text={`${t1} × ${fmt(g1)} = ${fmt(run1, 0)}`} />
-      <DimH x1={X(run1)} x2={X(run1 + L)} y={Y(0) - 30} ref1={Y(0)} ref2={Y(0)} text={`landing ${fmt(L, 0)}`} />
-      <DimV x={X(0) - 30} y1={Y(0)} y2={Y(w)} ref1={X(0)} ref2={X(0)} text={`width ${fmt(w, 0)}`} />
-      <DimV x={X(run1 + L) + 36} y1={Y(w)} y2={Y(w + run2)} ref1={X(run1 + L)} ref2={X(run1 + L)} text={`${t2} × ${fmt(g2)} = ${fmt(run2, 0)}`} right />
+    <Frame r={r} view="plan" v={v} theme={theme}>
+      <polygon className="solid" points={P(rectPts(0, 0, run1, w))} />
+      {treadLines(v, { x0: 0, z0: 0, w, count: t1 - 1, G: g1 })}
+      <polygon className="landing" points={P(rectPts(run1, 0, x2, w))} />
+      <text className="label" x={X(run1 + Ld / 2)} y={Y(w / 2) - 10} textAnchor="middle">{t("d_landing")}</text>
+      <polygon className="solid" points={P(rectPts(x2, 0, end, w))} />
+      {treadLines(v, { x0: x2, z0: 0, w, count: t2 - 1, G: g2 })}
+      <polygon className="slab" points={P(rectPts(end, -150, end + 600, w + 150))} opacity="0.6" />
+      <text className="label" x={X(end + 300)} y={Y(w / 2) + 4} textAnchor="middle">{t("d_upperFloor")}</text>
+      <WalkLine pts={[[X(g1 * 0.3), Y(w / 2)], [X(end - g2 * 0.3), Y(w / 2)]]} label={t("d_up")} />
+      <PlanDimH v={v} x1={0} x2={run1} zEdge={0} side={-1} text={`${t1} × ${L(g1, { digits: 1 })}`} />
+      <PlanDimH v={v} x1={run1} x2={x2} zEdge={0} side={-1} text={`${t("d_landing").toLowerCase()} ${L(Ld)}`} />
+      <PlanDimH v={v} x1={x2} x2={end} zEdge={0} side={-1} text={`${t2} × ${L(g2, { digits: 1 })}`} />
+      <PlanDimH v={v} x1={0} x2={end} zEdge={w} side={1} dist={36} text={`${t("d_overall")} ${L(end)}`} />
+      <DimV x={X(0) - 30} y1={Y(0)} y2={Y(w)} ref1={X(0)} ref2={X(0)} text={`${t("d_width")} ${L(w)}`} />
     </Frame>
   );
 }
 
-function UShapedPlan({ r }) {
-  const { going: G, run1, run2, landingDepth: L, stairWidth: w, wellGap: gap, treads1: t1, treads2: t2 } = r;
-  const W = 2 * w + gap, z2 = w + gap;
-  const x2a = run1 - run2;
-  const v = makeView({ minX: Math.min(0, x2a) - 600, maxX: run1 + L + 350, minY: -300, maxY: W + 300 }, { yUp: false });
-  const { X, Y, s } = v;
+function LShapedPlan({ r, theme }) {
+  const { t, L } = useI18n();
+  const { going1: g1, going2: g2, run1, run2, landingDepth: Ld, stairWidth: w, treads1: t1, treads2: t2 } = r;
+  const x2a = run1 + Ld - w;
+  const v = makePlanView({ minX: -300, maxX: run1 + Ld + 380, minZ: -300, maxZ: w + run2 + 600 }, r.hand, w, { minX: 0, maxX: run1 + Ld, minZ: 0, maxZ: w + run2 });
+  const { X, Y, P, s } = v;
   return (
-    <Frame result={r} view="plan" s={s}>
-      <rect className="solid" x={X(0)} y={Y(0)} width={run1 * s} height={w * s} />
-      {treadLines(X, Y, { x0: 0, z0: 0, w, count: t1 - 1, G })}
-      <rect className="landing" x={X(run1)} y={Y(0)} width={L * s} height={W * s} />
-      <text className="label" x={X(run1 + L / 2)} y={Y(W / 2) + 4} textAnchor="middle">LANDING</text>
-      <rect className="solid" x={X(x2a)} y={Y(z2)} width={run2 * s} height={w * s} />
-      {treadLines(X, Y, { x0: run1, z0: z2, w, count: t2 - 1, G, dir: -1 })}
-      <rect className="slab" x={X(x2a - 600)} y={Y(z2 - 100)} width={600 * s} height={(w + 200) * s} opacity="0.6" />
-      <text className="label" x={X(x2a - 300)} y={Y(z2 + w / 2) + 4} textAnchor="middle">UPPER FLOOR</text>
-      <WalkLine pts={[
-        [X(G * 0.3), Y(w / 2)], [X(run1 + L / 2), Y(w / 2)],
-        [X(run1 + L / 2), Y(z2 + w / 2)], [X(x2a + G * 0.3), Y(z2 + w / 2)],
+    <Frame r={r} view="plan" v={v} theme={theme}>
+      <polygon className="solid" points={P(rectPts(0, 0, run1, w))} />
+      {treadLines(v, { x0: 0, z0: 0, w, count: t1 - 1, G: g1 })}
+      <polygon className="landing" points={P(rectPts(run1, 0, run1 + Ld, w))} />
+      <text className="label" x={X(run1 + Ld / 2)} y={Y(w / 2) + 4} textAnchor="middle">{t("d_landing")}</text>
+      <polygon className="solid" points={P(rectPts(x2a, w, x2a + w, w + run2))} />
+      {treadLines(v, { x0: x2a, z0: w, w, count: t2 - 1, G: g2, axis: "z" })}
+      <polygon className="slab" points={P(rectPts(x2a - 150, w + run2, x2a + w + 150, w + run2 + 450))} opacity="0.6" />
+      <text className="label" x={X(x2a + w / 2)} y={Y(w + run2 + 260) + 4} textAnchor="middle">{t("d_upperFloor")}</text>
+      <WalkLine pts={[[X(g1 * 0.3), Y(w / 2)], [X(x2a + w / 2), Y(w / 2)], [X(x2a + w / 2), Y(w + run2 - g2 * 0.3)]]} label={t("d_up")} />
+      <PlanDimH v={v} x1={0} x2={run1} zEdge={0} side={-1} text={`${t1} × ${L(g1, { digits: 1 })} = ${L(run1)}`} />
+      <PlanDimH v={v} x1={run1} x2={run1 + Ld} zEdge={0} side={-1} text={`${t("d_landing").toLowerCase()} ${L(Ld)}`} />
+      <DimV x={X(0) - 30} y1={Y(0)} y2={Y(w)} ref1={X(0)} ref2={X(0)} text={`${t("d_width")} ${L(w)}`} />
+      <DimV x={X(run1 + Ld) + 36} y1={Y(w)} y2={Y(w + run2)} ref1={X(run1 + Ld)} ref2={X(run1 + Ld)} text={`${t2} × ${L(g2, { digits: 1 })} = ${L(run2)}`} right />
+    </Frame>
+  );
+}
+
+function UShapedPlan({ r, theme }) {
+  const { t, L } = useI18n();
+  const { going: G, run1, run2, landingDepth: Ld, stairWidth: w, wellGap: gap, treads1: t1, treads2: t2 } = r;
+  const W = 2 * w + gap, z2 = w + gap, x2a = run1 - run2;
+  const v = makePlanView({ minX: Math.min(0, x2a) - 600, maxX: run1 + Ld + 380, minZ: -300, maxZ: W + 300 }, r.hand, w, { minX: Math.min(0, x2a), maxX: run1 + Ld, minZ: 0, maxZ: W });
+  const { X, Y, P, s } = v;
+  return (
+    <Frame r={r} view="plan" v={v} theme={theme}>
+      <polygon className="solid" points={P(rectPts(0, 0, run1, w))} />
+      {treadLines(v, { x0: 0, z0: 0, w, count: t1 - 1, G })}
+      <polygon className="landing" points={P(rectPts(run1, 0, run1 + Ld, W))} />
+      <text className="label" x={X(run1 + Ld / 2)} y={Y(W / 2) + 4} textAnchor="middle">{t("d_landing")}</text>
+      <polygon className="solid" points={P(rectPts(x2a, z2, run1, W))} />
+      {treadLines(v, { x0: run1, z0: z2, w, count: t2 - 1, G, dir: -1 })}
+      <polygon className="slab" points={P(rectPts(x2a - 600, z2 - 100, x2a, W + 100))} opacity="0.6" />
+      <text className="label" x={X(x2a - 300)} y={Y(z2 + w / 2) + 4} textAnchor="middle">{t("d_upperFloor")}</text>
+      <WalkLine label={t("d_up")} pts={[
+        [X(G * 0.3), Y(w / 2)], [X(run1 + Ld / 2), Y(w / 2)], [X(run1 + Ld / 2), Y(z2 + w / 2)], [X(x2a + G * 0.3), Y(z2 + w / 2)],
       ]} />
-      <DimH x1={X(0)} x2={X(run1)} y={Y(0) - 30} ref1={Y(0)} ref2={Y(0)} text={`${t1} × ${fmt(G)} = ${fmt(run1, 0)}`} />
-      <DimH x1={X(run1)} x2={X(run1 + L)} y={Y(0) - 30} ref1={Y(0)} ref2={Y(0)} text={`landing ${fmt(L, 0)}`} />
-      <DimH x1={X(x2a)} x2={X(run1)} y={Y(W) + 36} ref1={Y(W)} ref2={Y(W)} text={`${t2} × ${fmt(G)} = ${fmt(run2, 0)}`} below />
-      <DimV x={X(run1 + L) + 36} y1={Y(0)} y2={Y(W)} ref1={X(run1 + L)} ref2={X(run1 + L)} text={`overall ${fmt(W, 0)}`} right />
-      <DimV x={X(0) - 30} y1={Y(0)} y2={Y(w)} ref1={X(0)} ref2={X(0)} text={`width ${fmt(w, 0)}`} />
-      {gap > 0 && <text className="num" x={X(run1 * 0.5)} y={Y(w + gap / 2) + 4} textAnchor="middle">well {fmt(gap, 0)}</text>}
+      <PlanDimH v={v} x1={0} x2={run1} zEdge={0} side={-1} text={`${t1} × ${L(G, { digits: 1 })} = ${L(run1)}`} />
+      <PlanDimH v={v} x1={run1} x2={run1 + Ld} zEdge={0} side={-1} text={`${t("d_landing").toLowerCase()} ${L(Ld)}`} />
+      <PlanDimH v={v} x1={x2a} x2={run1} zEdge={W} side={1} dist={36} text={`${t2} × ${L(G, { digits: 1 })} = ${L(run2)}`} />
+      <DimV x={X(run1 + Ld) + 36} y1={Y(0)} y2={Y(W)} ref1={X(run1 + Ld)} ref2={X(run1 + Ld)} text={`${t("d_overall")} ${L(W)}`} right />
+      <DimV x={X(0) - 30} y1={Y(0)} y2={Y(w)} ref1={X(0)} ref2={X(0)} text={`${t("d_width")} ${L(w)}`} />
+      {gap > 0 && <text className="num" x={X(run1 * 0.5)} y={Y(w + gap / 2) + 4} textAnchor="middle">{t("d_well")} {L(gap)}</text>}
     </Frame>
   );
 }
 
-function SpiralPlan({ r }) {
+function WinderPlan({ r, theme }) {
+  const { t, L } = useI18n();
+  const { stairWidth: w, winder: sol, overall1: X1, overall2: Z1, type } = r;
+  const isL = type === "lwinder";
+  const A = X1 - w;
+  const bounds = isL
+    ? { minX: -300, maxX: X1 + 380, minZ: -300, maxZ: Z1 + 600 }
+    : { minX: -700, maxX: X1 + 380, minZ: -300, maxZ: Z1 + 300 };
+  const v = makePlanView(bounds, r.hand, w, { minX: 0, maxX: X1, minZ: 0, maxZ: Z1 });
+  const { X, Y, P, s } = v;
+  const walk = sol.walkSamples;
+  const walkPts = walk.slice(Math.round(walk.length * 0.02), Math.round(walk.length * 0.98)).map(([x, z]) => [X(x), Y(z)]);
+  const slab = isL ? rectPts(A - 150, Z1, X1 + 150, Z1 + 450) : rectPts(-600, w + r.wellGap - 100, 0, Z1 + 100);
+  const slabLabel = isL ? [A + w / 2, Z1 + 260] : [-300, w + r.wellGap + w / 2];
+  return (
+    <Frame r={r} view="plan" v={v} theme={theme}>
+      {sol.polys.map((poly, k) => <polygon key={k} className="solid" points={P(poly)} />)}
+      <polygon className="slab" points={P(slab)} opacity="0.6" />
+      <text className="label" x={X(slabLabel[0])} y={Y(slabLabel[1]) + 4} textAnchor="middle">{t("d_upperFloor")}</text>
+      {sol.innerLineSamples && <polyline className="inner-line" points={sol.innerLineSamples.map(([x, z]) => `${X(x)},${Y(z)}`).join(" ")} />}
+      {r.going * s > 16 && sol.lines.slice(1).map((b, k) => {
+        // number each tread between the walkline and the outer edge
+        const a = sol.lines[k];
+        const wx = (a.walk[0] + b.walk[0]) / 2, wz = (a.walk[1] + b.walk[1]) / 2;
+        const ox = (a.outer[0] + b.outer[0]) / 2, oz = (a.outer[1] + b.outer[1]) / 2;
+        return <text key={k} className="num" x={X(wx + (ox - wx) * 0.5)} y={Y(wz + (oz - wz) * 0.5) + 4} textAnchor="middle">{k + 1}</text>;
+      })}
+      <WalkLine pts={walkPts} label={t("d_up")} />
+      <PlanDimH v={v} x1={0} x2={X1} zEdge={0} side={-1} text={`${t("d_overall")} ${L(X1)}`} />
+      <DimV x={X(X1) + 36} y1={Y(0)} y2={Y(Z1)} ref1={X(X1)} ref2={X(X1)} text={`${t("d_overall")} ${L(Z1)}`} right />
+      <DimV x={X(0) - 30} y1={Y(0)} y2={Y(w)} ref1={X(0)} ref2={X(0)} text={`${t("d_width")} ${L(w)}`} />
+      {!isL && r.wellGap > 0 && <text className="num" x={X(A * 0.4)} y={Y(w + r.wellGap / 2) + 4} textAnchor="middle">{t("d_well")} {L(r.wellGap)}</text>}
+    </Frame>
+  );
+}
+
+function SpiralPlan({ r, theme }) {
+  const { t, L } = useI18n();
   const { treads, degPerStep: th, outerRadius: ro, innerRadius: ri, walklineRadius: rw } = r;
-  const v = makeView({ minX: -ro - 250, maxX: ro + 250, minY: -ro - 250, maxY: ro + 250 }, { yUp: false });
+  const v = makeView({ minX: -ro - 250, maxX: ro + 250, minY: -ro - 250, maxY: ro + 250 }, { yUp: false, focus: { minX: -ro, maxX: ro, minY: -ro, maxY: ro } });
   const { X, Y, s } = v;
+  const m = r.hand === "left" ? -1 : 1;
   const cx = X(0), cy = Y(0);
-  const pol = (rr, deg) => [cx + rr * s * Math.cos(deg * Math.PI / 180), cy + rr * s * Math.sin(deg * Math.PI / 180)];
-  const sector = (a0, a1, r0 = ri, r1 = ro) => {
+  const pol = (rr, deg) => [cx + rr * s * Math.cos(deg * Math.PI / 180), cy + m * rr * s * Math.sin(deg * Math.PI / 180)];
+  const sweep = m > 0 ? 1 : 0;
+  const sector = (a0, a1) => {
     const large = a1 - a0 > 180 ? 1 : 0;
-    const [p1, p2, p3, p4] = [pol(r0, a0), pol(r1, a0), pol(r1, a1), pol(r0, a1)];
-    return `M ${p1} L ${p2} A ${r1 * s} ${r1 * s} 0 ${large} 1 ${p3} L ${p4} A ${r0 * s} ${r0 * s} 0 ${large} 0 ${p1} Z`;
+    const [p1, p2, p3, p4] = [pol(ri, a0), pol(ro, a0), pol(ro, a1), pol(ri, a1)];
+    return `M ${p1} L ${p2} A ${ro * s} ${ro * s} 0 ${large} ${sweep} ${p3} L ${p4} A ${ri * s} ${ri * s} 0 ${large} ${1 - sweep} ${p1} Z`;
   };
-  const start = -90; // first tread starts pointing "up" on the sheet
+  const start = -90 * m;
   const total = treads * th;
-  // a tread is hidden in plan when the tread one full turn higher, or the top landing, sits above it
   const landSpan = Math.max(90, th);
   const underLanding = i => i * th + 360 >= total - 1e-6 && (i + 1) * th + 360 <= total + landSpan + 1e-6;
   const covered = i => (i + 1) * th <= total - 360 + 1e-6 || underLanding(i);
-  const walkEnd = start + Math.min(total, 340);
-  const walkPts = [...Array(41)].map((_, k) => pol(rw, start + th * 0.3 + (walkEnd - start - th * 0.3) * k / 40));
-  const landingA0 = start + total;
-  const landLabel = pol((ri + ro) / 2, landingA0 + landSpan / 2);
-  const rwLabel = pol(rw, start + 180 + th / 2);
-
+  const walkEnd = Math.min(total, 340);
+  const walkPts = [...Array(41)].map((_, k) => pol(rw, start + th * 0.3 + (walkEnd - th * 0.3) * k / 40));
+  const landLabel = pol((ri + ro) / 2, start + total + landSpan / 2);
   return (
-    <Frame result={r} view="plan" s={s}>
+    <Frame r={r} view="plan" v={v} theme={theme}>
       <circle className="thin" cx={cx} cy={cy} r={ro * s} />
-      {[...Array(treads)].map((_, i) => (
-        <path key={i} d={sector(start + i * th, start + (i + 1) * th)} className={covered(i) ? "back" : "solid"} />
-      ))}
-      <path d={sector(landingA0, landingA0 + landSpan)} className="landing" />
-      <text className="label" x={landLabel[0]} y={landLabel[1] + 4} textAnchor="middle">LANDING</text>
+      {[...Array(treads)].map((_, i) => <path key={i} d={sector(start + i * th, start + (i + 1) * th)} className={covered(i) ? "back" : "solid"} />)}
+      <path d={sector(start + total, start + total + landSpan)} className="landing" />
+      <text className="label" x={landLabel[0]} y={landLabel[1] + 4} textAnchor="middle">{t("d_landing")}</text>
       <circle className="solid" cx={cx} cy={cy} r={ri * s} />
       <circle className="pitch" cx={cx} cy={cy} r={rw * s} />
       {[...Array(treads)].map((_, i) => {
@@ -507,11 +694,13 @@ function SpiralPlan({ r }) {
         const [x, y] = pol(ro - 70, start + (i + 0.5) * th);
         return <text key={i} className="num" x={x} y={y + 4} textAnchor="middle">{i + 1}</text>;
       })}
-      <WalkLine pts={walkPts} />
-      <DimH x1={X(-ro)} x2={X(ro)} y={Y(ro) + 40} ref1={cy} ref2={cy} text={`Ø ${fmt(2 * ro, 0)}`} below />
-      <text className="dim-text" x={rwLabel[0]} y={rwLabel[1] - 8} textAnchor="middle">walkline r {fmt(rw, 0)}</text>
-      <text className="dim-text" x={cx} y={cy + ri * s + 16} textAnchor="middle">column Ø {fmt(2 * ri, 0)}</text>
-      <text className="num" x={X(ro) + 10} y={Y(-ro) + 10}>{fmt(th)}° per tread · {fmt(r.totalRotation, 0)}° total</text>
+      <WalkLine pts={walkPts} label={t("d_up")} />
+      <DimH x1={X(-ro)} x2={X(ro)} y={Y(ro) + 40} ref1={cy} ref2={cy} text={`Ø ${L(2 * ro)}`} below />
+      {[
+        `${th.toFixed(1)}° ${t("d_perTread")} · ${total.toFixed(0)}° ${t("d_total")}`,
+        `${t("d_walkline")} r ${L(rw)}`,
+        `${t("d_column")} Ø ${L(2 * ri)}`,
+      ].map((line, i) => <text key={i} className="dim-text" x={X(ro) + 40} y={Y(-ro) + 14 + i * 20}>{line}</text>)}
     </Frame>
   );
 }
@@ -519,21 +708,25 @@ function SpiralPlan({ r }) {
 // ─── Entry ───────────────────────────────────────────────────────────────────
 
 const VIEWS = {
-  straight: { elevation: StraightElevation, plan: StraightPlan },
-  lshaped:  { elevation: LShapedElevation,  plan: LShapedPlan },
-  ushaped:  { elevation: UShapedElevation,  plan: UShapedPlan },
-  spiral:   { elevation: SpiralElevation,   plan: SpiralPlan },
+  straight:        { elevation: StraightElevation, plan: StraightPlan },
+  straightLanding: { elevation: StraightLandingElevation, plan: StraightLandingPlan },
+  lshaped:         { elevation: LShapedElevation, plan: LShapedPlan },
+  lwinder:         { elevation: DevelopedSection, plan: WinderPlan },
+  ushaped:         { elevation: UShapedElevation, plan: UShapedPlan },
+  uwinder:         { elevation: DevelopedSection, plan: WinderPlan },
+  spiral:          { elevation: SpiralElevation, plan: SpiralPlan },
 };
 
-export default function Blueprint2D({ result, viewMode = "elevation" }) {
+export default function Blueprint2D({ result, viewMode = "elevation", theme = "dark" }) {
+  const { t } = useI18n();
   if (!result) {
     return (
-      <Frame>
-        <text x={VB_W / 2} y={VB_H / 2 - 10} textAnchor="middle" style={{ fontSize: 16, fill: "var(--muted)" }}>Enter valid measurements</text>
-        <text x={VB_W / 2} y={VB_H / 2 + 16} textAnchor="middle" style={{ fontSize: 13, fill: "var(--muted)" }}>to generate the drawing</text>
+      <Frame theme={theme}>
+        <text x={VB_W / 2} y={VB_H / 2 - 10} textAnchor="middle" style={{ fontSize: 16, fill: "var(--muted)" }}>{t("d_empty")}</text>
+        <text x={VB_W / 2} y={VB_H / 2 + 16} textAnchor="middle" style={{ fontSize: 13, fill: "var(--muted)" }}>{t("d_empty2")}</text>
       </Frame>
     );
   }
   const View = VIEWS[result.type]?.[viewMode] ?? StraightElevation;
-  return <View r={result} />;
+  return <View r={result} theme={theme} />;
 }
