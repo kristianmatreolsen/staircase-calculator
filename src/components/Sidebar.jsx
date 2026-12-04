@@ -1,30 +1,15 @@
-import { COLORS, FONTS } from "../styles/theme.js";
 import StairTypeSelector from "./StairTypeSelector.jsx";
 import InputPanel from "./InputPanel.jsx";
 import ResultsPanel from "./ResultsPanel.jsx";
 
-export default function Sidebar({ stairType, region, inputs, result, onTypeChange, onInputChange, onRegionChange, className }) {
+export default function Sidebar({ stairType, region, inputs, errors, result, onTypeChange, onInputChange, onRegionChange }) {
   return (
-    <div className={className} style={{
-      width: 268,
-      background: COLORS.panel,
-      borderRight: `1px solid ${COLORS.border}`,
-      display: "flex",
-      flexDirection: "column",
-      overflowY: "auto",
-      flexShrink: 0,
-    }}>
-      <div style={{ padding: "18px 15px 14px", borderBottom: `1px solid ${COLORS.border}` }}>
-        <div style={{ fontSize: 9, fontFamily: FONTS.mono, color: COLORS.accent, letterSpacing: "0.18em", textTransform: "uppercase", marginBottom: 2 }}>
-          Structural
-        </div>
-        <div style={{ fontSize: 21, fontWeight: 700, color: COLORS.textBright, letterSpacing: -0.5, lineHeight: 1.15, fontFamily: FONTS.ui }}>
-          Staircase<br />Calculator
-        </div>
-        <div style={{ marginTop: 7, fontSize: 9, fontFamily: FONTS.mono, color: "#1A3F5C", letterSpacing: "0.08em" }}>
-          TEK17 · IBC · Part K · DIN 18065
-        </div>
-      </div>
+    <aside className="sidebar">
+      <header className="brand">
+        <div className="brand-kicker">Stair design</div>
+        <h1 className="brand-title">Staircase Calculator</h1>
+        <div className="brand-sub">Geometry and code checks for TEK17, IRC/IBC, Part K and DIN 18065</div>
+      </header>
 
       <StairTypeSelector value={stairType} onChange={onTypeChange} />
 
@@ -32,11 +17,12 @@ export default function Sidebar({ stairType, region, inputs, result, onTypeChang
         stairType={stairType}
         region={region}
         inputs={inputs}
+        errors={errors}
         onInputChange={onInputChange}
         onRegionChange={onRegionChange}
       />
 
-      <ResultsPanel result={result} region={region} />
-    </div>
+      <ResultsPanel result={result} />
+    </aside>
   );
 }
