@@ -1,6 +1,7 @@
-import { STAIR_TYPES } from "../config/buildingCodes.js";
+import { STAIR_FAMILIES, calcType } from "../config/buildingCodes.js";
+import { useI18n } from "../i18n.js";
 
-// Small plan-view pictograms for each stair type.
+// Plan-view pictograms for each family.
 const ICONS = {
   straight: (
     <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.6">
@@ -10,7 +11,7 @@ const ICONS = {
   ),
   lshaped: (
     <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1.6">
-      <path d="M4 25V15h0V4h10v11h10v10H4z" />
+      <path d="M4 25V4h10v11h10v10H4z" />
       <line x1="4" y1="15" x2="14" y2="15" strokeWidth="1" />
       {[7.5, 11].map(y => <line key={y} x1="4" x2="14" y1={y} y2={y} strokeWidth="1" />)}
       {[18, 21].map(x => <line key={x} x1={x} x2={x} y1="15" y2="25" strokeWidth="1" />)}
@@ -36,19 +37,54 @@ const ICONS = {
   ),
 };
 
-export default function StairTypeSelector({ value, onChange }) {
+export function Segmented({ value, options, onChange, label, className = "" }) {
+  return (
+    <div className={`seg ${className}`} role="group" aria-label={label}>
+      {options.map(([v, text]) => (
+        <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)}>{text}</button>
+      ))}
+    </div>
+  );
+}
+
+const VARIANT_LABEL = { single: "variant_single", landing: "variant_landing", winders: "variant_winders" };
+
+export default function StairTypeSelector({ family, options, onFamily, onOptions }) {
+  const { t } = useI18n();
+  const fam = STAIR_FAMILIES[family];
+  const variants = Object.keys(fam.variants);
+  const type = calcType(family, options);
+  const variantLabel = v => (family === "straight" && v === "landing" ? t("variant_midLanding") : t(VARIANT_LABEL[v]));
+  const hands = family === "spiral" ? [["right", t("hand_cw")], ["left", t("hand_ccw")]] : [["right", t("hand_right")], ["left", t("hand_left")]];
+
   return (
     <div className="section">
-      <h2 className="section-title">Stair type</h2>
-      <div className="type-grid" role="group" aria-label="Stair type">
-        {Object.values(STAIR_TYPES).map(t => (
-          <button key={t.id} type="button" className="type-btn" aria-pressed={value === t.id} onClick={() => onChange(t.id)} title={t.description}>
-            {ICONS[t.id]}
-            <span>{t.label}</span>
+      <h2 className="section-title">{t("secType")}</h2>
+      <div className="type-grid" role="group" aria-label={t("secType")}>
+        {Object.keys(STAIR_FAMILIES).map(id => (
+          <button key={id} type="button" className="type-btn" aria-pressed={family === id} onClick={() => onFamily(id)}>
+            {ICONS[id]}
+            <span>{t(`fam_${id}`)}</span>
           </button>
         ))}
       </div>
-      <p className="type-desc">{STAIR_TYPES[value]?.description}</p>
+      <p className="type-desc">{t(`desc_${type}`)}</p>
+
+      {variants.length > 1 && (
+        <div className="option-row">
+          <span className="option-label">{t("variant")}</span>
+          <Segmented className="block" label={t("variant")} value={options.variant}
+            options={variants.map(v => [v, variantLabel(v)])}
+            onChange={variant => onOptions({ ...options, variant })} />
+        </div>
+      )}
+      {fam.hand && (
+        <div className="option-row">
+          <span className="option-label">{t("hand")}</span>
+          <Segmented className="block" label={t("hand")} value={options.hand ?? "right"} options={hands}
+            onChange={hand => onOptions({ ...options, hand })} />
+        </div>
+      )}
     </div>
   );
 }

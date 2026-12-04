@@ -1,103 +1,98 @@
 // ─── Staircase calculation ───────────────────────────────────────────────────
 //
 // Conventions (all lengths in mm):
-//   n  = number of risers. A flight with k risers has k − 1 treads: its top riser
-//        lands on the floor or landing above, which is not counted as a tread.
-//   R  = riser height = totalRise / n (all risers equal, required by every code).
+//   n  = number of risers. A flight with k risers has k − 1 treads: its top riser lands on
+//        the floor or landing above, which is not counted as a tread.
+//   R  = riser height = finished rise / n (all risers equal, required by every code).
 //   G  = going (horizontal tread depth, nosing to nosing), measured on the walkline.
 //   Pitch α = atan(R / G).  Step formula = 2R + G.
+//   Finished rise = measured rise − finish below + finish above.
 //
-// Flights are laid out in plan with flight 1 starting at x = 0 and climbing in +x.
-// The width of flight 1 runs from z = 0 to z = w.
+// Results contain only numbers and translation keys; formatting happens in the UI.
 
 import { parseInputs } from "../config/fields.js";
+import { solveWinders, lWinderInner, uWinderInner } from "./winders.js";
+export { fmt } from "./units.js";
 
-const EPS = 0.05;            // mm tolerance for floating point comparisons
-const TREAD_THICKNESS = 40;  // used for spiral headroom (tread underside)
+const EPS = 0.05;                     // mm tolerance for floating point comparisons
 const DEG = 180 / Math.PI;
-const FALLBACK_FORMULA_TARGET = 630; // Blondel comfort rule, for codes without a formula
-
-// ─── Formatting helpers ──────────────────────────────────────────────────────
-
-export function fmt(v, digits = 1) {
-  if (v == null || !Number.isFinite(v)) return "–";
-  const s = v.toFixed(digits);
-  return digits > 0 ? s.replace(/\.0+$/, "") : s;
-}
-
-function withUnit(v, unit) {
-  if (unit === "°") return `${v}°`;
-  return unit ? `${v} ${unit}` : `${v}`;
-}
-
-function rangeText(min, max, unit) {
-  const u = unit === "°" ? "°" : unit ? ` ${unit}` : "";
-  if (min != null && max != null) return `${fmt(min)}–${fmt(max)}${u}`;
-  if (min != null) return `≥ ${fmt(min)}${u}`;
-  return `≤ ${fmt(max)}${u}`;
-}
+const FALLBACK_FORMULA_TARGET = 630;  // Blondel comfort rule, for codes without a formula
 
 // ─── Checks ──────────────────────────────────────────────────────────────────
 
 /**
- * Build a check. Returns null if the code sets no limit.
- * level: "required" (affects compliance) | "advisory" (shown as a warning only)
+ * Build a check, or null if the code sets no limit.
+ *   kind: "length" | "angle" | "count"
+ *   level: "required" (affects compliance) | "advisory" (warning only)
  */
-function check(id, label, value, unit, min, max, source, level = "required") {
+function check(id, value, kind, min, max, { source = null, level = "required", label = id, params } = {}) {
   if (min == null && max == null) return null;
   const pass = (min == null || value >= min - EPS) && (max == null || value <= max + EPS);
-  return {
-    id, label, value, min, max, unit, pass, level, source: source ?? null,
-    display: withUnit(fmt(value), unit),
-    req: rangeText(min, max, unit),
-  };
+  return { id, label, params, value, kind, min, max, pass, level: level ?? "required", source };
 }
 
-/** Riser / going / formula / pitch checks for one step geometry. */
-function stepChecks(R, G, code, { riserMax, goingMin, goingLabel = "Going" } = {}) {
+function stepChecks(R, G, code, { riserMax, goingMin, goingLabel = "going" } = {}) {
   const ref = code.references ?? {};
   const out = [
-    check("riser", "Riser height", R, "mm", code.riser?.min, riserMax ?? code.riser?.max, ref.riser),
-    check("going", goingLabel, G, "mm", goingMin ?? code.going?.min, code.going?.max, ref.going),
+    check("riser", R, "length", code.riser?.min, riserMax ?? code.riser?.max, { source: ref.riser }),
+    check("going", G, "length", goingMin ?? code.going?.min, code.going?.max, { source: ref.going, label: goingLabel }),
   ];
-  if (code.formula) {
-    out.push(check("formula", "Step formula 2R + G", 2 * R + G, "mm", code.formula.min, code.formula.max, ref.formula));
-  }
-  if (code.pitchMax) {
-    out.push(check("pitch", "Pitch", Math.atan2(R, G) * DEG, "°", null, code.pitchMax, ref.pitch));
-  }
+  if (code.formula) out.push(check("formula", 2 * R + G, "length", code.formula.min, code.formula.max, { source: ref.formula }));
+  if (code.pitchMax) out.push(check("pitch", Math.atan2(R, G) * DEG, "angle", null, code.pitchMax, { source: ref.pitch }));
   return out;
 }
 
 function flightChecks(flights, R, code) {
   const ref = code.references ?? {};
-  const out = [];
-  flights.forEach((risers, i) => {
-    const name = flights.length > 1 ? `Flight ${i + 1} rise` : "Flight rise";
-    out.push(check(`flightRise${i}`, name, risers * R, "mm", null, code.maxFlightRise, ref.flightRise));
-    out.push(check(`flightRisers${i}`, name.replace("rise", "risers"), risers, "", null, code.maxRisersPerFlight, ref.flightRise));
+  return flights.flatMap((risers, i) => {
+    const params = flights.length > 1 ? { flight: i + 1 } : undefined;
+    return [
+      check(`flightRise${i}`, risers * R, "length", null, code.maxFlightRise, { source: ref.flightRise, label: params ? "flightRiseN" : "flightRise", params }),
+      check(`flightRisers${i}`, risers, "count", null, code.maxRisersPerFlight, { source: ref.flightRise, label: params ? "flightRisersN" : "flightRisers", params }),
+    ];
   });
-  return out;
 }
 
 function widthCheck(width, code, extra = 0) {
   const min = code.widthMin != null ? code.widthMin + extra : null;
-  return check("width", "Clear width", width, "mm", min, null, code.references?.width);
+  return check("width", width, "length", min, null, { source: code.references?.width });
 }
 
-function landingCheck(depth, width, code) {
-  const min = Math.max(width, code.landingMin ?? 0);
-  return check("landing", "Landing depth", depth, "mm", min, null, code.references?.landing);
+function landingCheck(depth, width, code, straightRun = false) {
+  const min = Math.max(width, code.landingMin ?? 0, straightRun ? code.straightLandingMin ?? 0 : 0);
+  return check("landing", depth, "length", min, null, { source: code.references?.landing });
 }
 
-function finish(result, code) {
-  result.checks = result.checks.filter(Boolean);
-  result.ok = result.checks.every(c => c.pass || c.level !== "required");
-  result.warnings = result.checks.filter(c => !c.pass && c.level !== "required").length;
-  result.formula = 2 * result.riser + result.going;
-  result.angle = Math.atan2(result.riser, result.going) * DEG;
-  result.code = code;
-  return result;
+/** Open risers and nosing projection. */
+function detailChecks(v, R, G, code) {
+  const ref = code.references ?? {};
+  const out = [];
+  if (v.risers === "open") {
+    const o = code.openRisers ?? {};
+    const exempt = o.exemptRise != null && v.totalRise <= o.exemptRise;
+    if (!exempt) out.push(check("openGap", R - v.treadThickness, "length", null, o.maxGap, { source: ref.openRisers }));
+    out.push(check("overlap", v.nosing, "length", o.minNosing, null, { source: ref.openRisers, level: o.nosingLevel }));
+  } else if (code.nosing && (code.nosing.whenGoingBelow == null || G < code.nosing.whenGoingBelow - EPS)) {
+    out.push(check("nosing", v.nosing, "length", code.nosing.min, code.nosing.max, { source: ref.nosing }));
+  }
+  return out;
+}
+
+function finish(r, code, v) {
+  r.checks = r.checks.filter(Boolean);
+  r.ok = r.checks.every(c => c.pass || c.level !== "required");
+  r.failed = r.checks.filter(c => !c.pass && c.level === "required").length;
+  r.warnings = r.checks.filter(c => !c.pass && c.level !== "required").length;
+  r.formula = 2 * r.riser + r.going;
+  r.angle = Math.atan2(r.riser, r.going) * DEG;
+  r.code = code;
+  r.risers = v.risers;
+  r.treadThickness = v.treadThickness;
+  r.nosing = v.nosing;
+  r.measuredRise = v.measuredRise;
+  r.finishBelow = v.finishBelow;
+  r.finishAbove = v.finishAbove;
+  return r;
 }
 
 // ─── Geometry per stair type (for a given riser count n) ─────────────────────
@@ -107,30 +102,22 @@ function straight(v, n, code) {
   const treads = n - 1;
   const R = rise / n;
   const G = run / treads;
-
   // Stairwell opening: the slab underside (rise − floorT) must be ≥ headroom above the
-  // pitch line through the nosings, y = R + x·R/G (x from the first riser face).
-  const xHeadroom = ((rise - floorT) - R - code.headroomMin) * G / R;
-  const openingLength = run - xHeadroom;
-
+  // pitch line through the nosings, y = R + x·R/G (x measured from the first riser face).
+  const openingStart = ((rise - floorT) - R - code.headroomMin) * G / R;
   const r = {
     type: "straight", nSteps: n, treads, riser: R, going: G,
     totalRise: rise, totalRun: run, stairWidth: w, floorThickness: floorT,
-    stringer: Math.hypot(rise, run + G), // pitch line length from lower to upper floor
-    openingStart: xHeadroom,
-    openingLength,
-    flights: [{ risers: n, treads, going: G }],
+    stringer: Math.hypot(rise, run + G),
+    openingStart, openingLength: run - openingStart,
     footprint: { x: run, z: w },
   };
-  r.checks = [
-    ...stepChecks(R, G, code),
-    widthCheck(w, code),
-    ...flightChecks([n], R, code),
-  ];
-  return finish(r, code);
+  r.checks = [...stepChecks(R, G, code), widthCheck(w, code), ...flightChecks([n], R, code), ...detailChecks(v, R, G, code)];
+  return finish(r, code, v);
 }
 
-function lshaped(v, n, code) {
+/** Two straight flights with a landing: L-shaped (90°) or straight with a mid-landing. */
+function twoFlights(v, n, code, layout) {
   const { totalRise: rise, run1, run2, stairWidth: w, landingDepth: L } = v;
   if (n < 4) return null;
   const totalTreads = n - 2;           // one riser lands on the landing, one on the top floor
@@ -140,27 +127,26 @@ function lshaped(v, n, code) {
   const g1 = run1 / t1, g2 = run2 / t2;
   const R = rise / n;
   const n1 = t1 + 1, n2 = t2 + 1;
-
+  const isStraight = layout === "straight";
   const r = {
-    type: "lshaped", nSteps: n, treads: totalTreads, riser: R,
+    type: isStraight ? "straightLanding" : "lshaped", nSteps: n, treads: totalTreads, riser: R,
     going: Math.min(g1, g2), going1: g1, going2: g2,
     stepsF1: n1, stepsF2: n2, treads1: t1, treads2: t2,
-    totalRise: rise, run1, run2, stairWidth: w, landingDepth: L,
-    landingHeight: n1 * R,
-    flights: [{ risers: n1, treads: t1, going: g1 }, { risers: n2, treads: t2, going: g2 }],
-    footprint: { x: run1 + L, z: w + run2 },
+    totalRise: rise, run1, run2, stairWidth: w, landingDepth: L, landingHeight: n1 * R,
+    footprint: isStraight ? { x: run1 + L + run2, z: w } : { x: run1 + L, z: w + run2 },
   };
   r.checks = [
-    ...stepChecks(R, Math.min(g1, g2), code, { goingLabel: "Going (shortest)" }),
+    ...stepChecks(R, Math.min(g1, g2), code, { goingLabel: "goingShortest" }),
     code.formula && Math.abs(g1 - g2) > EPS
-      ? check("formula2", "Step formula (longest going)", 2 * R + Math.max(g1, g2), "mm", code.formula.min, code.formula.max, code.references?.formula)
+      ? check("formula2", 2 * R + Math.max(g1, g2), "length", code.formula.min, code.formula.max, { source: code.references?.formula })
       : null,
-    check("goingDiff", "Going difference F1/F2", Math.abs(g1 - g2), "mm", null, 10, "Same going in both flights is good practice", "advisory"),
+    check("goingDiff", Math.abs(g1 - g2), "length", null, 10, { level: "advisory" }),
     widthCheck(w, code),
-    landingCheck(L, w, code),
+    landingCheck(L, w, code, isStraight),
     ...flightChecks([n1, n2], R, code),
+    ...detailChecks(v, R, Math.min(g1, g2), code),
   ];
-  return finish(r, code);
+  return finish(r, code, v);
 }
 
 function ushaped(v, n, code) {
@@ -172,24 +158,56 @@ function ushaped(v, n, code) {
   const G = flightRun / t1;
   const R = rise / n;
   const n1 = t1 + 1, n2 = t2 + 1;
-
   const r = {
     type: "ushaped", nSteps: n, treads: totalTreads, riser: R, going: G,
     stepsF1: n1, stepsF2: n2, treads1: t1, treads2: t2,
     run1: t1 * G, run2: t2 * G,
-    totalRise: rise, flightRun, stairWidth: w, landingDepth: L, wellGap: gap,
-    landingHeight: n1 * R,
-    totalWidth: 2 * w + gap, totalDepth: flightRun + L,
-    flights: [{ risers: n1, treads: t1, going: G }, { risers: n2, treads: t2, going: G }],
+    totalRise: rise, flightRun, stairWidth: w, landingDepth: L, wellGap: gap, landingHeight: n1 * R,
     footprint: { x: flightRun + L, z: 2 * w + gap },
   };
   r.checks = [
-    ...stepChecks(R, G, code),
-    widthCheck(w, code),
-    landingCheck(L, w, code),
-    ...flightChecks([n1, n2], R, code),
+    ...stepChecks(R, G, code), widthCheck(w, code), landingCheck(L, w, code),
+    ...flightChecks([n1, n2], R, code), ...detailChecks(v, R, G, code),
   ];
-  return finish(r, code);
+  return finish(r, code, v);
+}
+
+/** Balanced winders: quarter turn ("L") or half turn ("U"). */
+function winders(v, n, code, layout) {
+  const { totalRise: rise, stairWidth: w } = v;
+  if (n < 4) return null;
+  const isL = layout === "L";
+  const A = v.overall1 - w;
+  const B = isL ? v.overall2 - w : A;
+  if (A < 0 || B < 0) return null;
+  const Q = isL ? lWinderInner(v.overall1, v.overall2, w) : uWinderInner(v.overall1, w, v.wellGap);
+  const wc = code.winder ?? {};
+  const sol = solveWinders(Q, w, n, {
+    walklineOffset: wc.walklineOffset,
+    innerLineOffset: wc.innerLineOffset,
+    required: { innerLine: wc.innerLineMin, narrow: wc.narrowMin },
+  });
+  if (!sol) return null;
+  const R = rise / n;
+  const G = sol.G;
+  const ref = code.references ?? {};
+  const r = {
+    type: isL ? "lwinder" : "uwinder", nSteps: n, treads: n - 1, riser: R, going: G,
+    totalRise: rise, stairWidth: w, overall1: v.overall1, overall2: isL ? v.overall2 : 2 * w + v.wellGap,
+    wellGap: isL ? 0 : v.wellGap, winder: sol, walklineLength: sol.walkLength,
+    footprint: isL ? { x: v.overall1, z: v.overall2 } : { x: v.overall1, z: 2 * w + v.wellGap },
+  };
+  r.checks = [
+    ...stepChecks(R, G, code, { goingMin: wc.goingMin, goingLabel: "goingWalkline" }),
+    widthCheck(w, code, code.curvedWidthExtra ?? 0),
+    sol.minInnerLine != null && wc.innerLineMin != null
+      ? check("innerGoing", sol.minInnerLine, "length", wc.innerLineMin, null, { source: ref.innerGoing, label: "innerGoing", params: { offset: wc.innerLineOffset } })
+      : null,
+    check("narrowEnd", sol.minNarrow, "length", wc.narrowMin, null, { source: ref.winder, level: wc.narrowLevel }),
+    ...flightChecks([n], R, code),
+    ...detailChecks(v, R, G, code),
+  ];
+  return finish(r, code, v);
 }
 
 /** Walkline radius for a spiral given inner radius and width. */
@@ -198,9 +216,7 @@ function walklineRadius(innerR, width, code) {
   return innerR + (off != null ? Math.min(off, width) : width / 2);
 }
 
-function spiralHeadroom(code) {
-  return code.spiral?.headroomMin ?? code.headroomMin;
-}
+const spiralHeadroom = code => code.spiral?.headroomMin ?? code.headroomMin;
 
 function spiral(v, n, code) {
   const { totalRise: rise, diameter, stairWidth: w } = v;
@@ -211,53 +227,58 @@ function spiral(v, n, code) {
   if (innerR < 40) return null;         // column too thin to be buildable
   const R = rise / n;
   const treads = n - 1;
+  const T = v.treadThickness;
   const rw = walklineRadius(innerR, w, code);
   const headroomMin = spiralHeadroom(code);
 
-  // Rotation per tread. Headroom: after one full turn the tread above must clear
-  // headroom + tread thickness  →  (360/θ)·R ≥ H + t  →  θ ≤ 360·R / (H + t).
-  const thetaMaxHead = 360 * R / (headroomMin + TREAD_THICKNESS);
+  // Headroom: one full turn above a tread, the tread underside must clear the headroom:
+  // (360/θ)·R − T ≥ H  →  θ ≤ 360·R / (H + T)
+  const thetaMaxHead = 360 * R / (headroomMin + T);
   let theta = v.degPerStep;
   if (!theta) {
     const gMin = sp.goingMin ?? code.going?.min ?? 0;
     const target = Math.max(gMin, (code.formula?.target ?? FALLBACK_FORMULA_TARGET) - 2 * R);
-    const thetaGoing = (target / rw) * DEG;
-    const thetaMin = (gMin / rw) * DEG;
-    theta = Math.max(thetaMin, Math.min(thetaGoing, thetaMaxHead));
+    theta = Math.max((gMin / rw) * DEG, Math.min((target / rw) * DEG, thetaMaxHead));
   }
   const rad = theta / DEG;
   const G = rw * rad;
-  const headroom = (360 / theta) * R - TREAD_THICKNESS;
+  const headroom = (360 / theta) * R - T;
   const totalRotation = treads * theta;
-
   const r = {
     type: "spiral", nSteps: n, treads, riser: R, going: G,
     degPerStep: theta, totalRotation, turnsTotal: totalRotation / 360,
     totalRise: rise, diameter, outerRadius: outerR, innerRadius: innerR,
     walklineRadius: rw, outerGoing: outerR * rad, innerGoing: innerR * rad,
-    headroom, stairWidth: w,
-    flights: [{ risers: n, treads, going: G }],
-    footprint: { x: diameter, z: diameter },
+    headroom, stairWidth: w, footprint: { x: diameter, z: diameter },
   };
   const ref = code.references ?? {};
   r.checks = [
-    ...stepChecks(R, G, code, { riserMax: sp.riserMax, goingMin: sp.goingMin, goingLabel: "Going at walkline" }),
-    check("width", "Clear width", w, "mm",
+    ...stepChecks(R, G, code, { riserMax: sp.riserMax, goingMin: sp.goingMin, goingLabel: "goingWalkline" }),
+    check("width", w, "length",
       sp.widthMin ?? (code.widthMin != null ? code.widthMin + (code.curvedWidthExtra ?? 0) : null),
-      null, ref.spiral ?? ref.width),
+      null, { source: ref.spiral ?? ref.width }),
     sp.innerLineOffset != null
-      ? check("innerGoing", `Going ${sp.innerLineOffset} mm from column`, (innerR + sp.innerLineOffset) * rad, "mm", sp.innerGoingMin, null, ref.innerGoing)
+      ? check("innerGoing", (innerR + sp.innerLineOffset) * rad, "length", sp.innerGoingMin, null, { source: ref.innerGoing, params: { offset: sp.innerLineOffset } })
       : null,
-    sp.walklineRadiusMax != null
-      ? check("walklineRadius", "Walkline radius", rw, "mm", null, sp.walklineRadiusMax, ref.spiral)
-      : null,
-    check("headroom", "Headroom (one turn)", headroom, "mm", headroomMin, null, ref.spiral ?? ref.headroom),
+    sp.walklineRadiusMax != null ? check("walklineRadius", rw, "length", null, sp.walklineRadiusMax, { source: ref.spiral }) : null,
+    check("headroomTurn", headroom, "length", headroomMin, null, { source: ref.spiral ?? ref.headroom }),
     ...flightChecks([n], R, code),
+    ...detailChecks(v, R, G, code),
   ];
-  return finish(r, code);
+  return finish(r, code, v);
 }
 
-const BUILDERS = { straight, lshaped, ushaped, spiral };
+const BUILDERS = {
+  straight,
+  straightLanding: (v, n, c) => twoFlights(v, n, c, "straight"),
+  lshaped: (v, n, c) => twoFlights(v, n, c, "L"),
+  ushaped,
+  lwinder: (v, n, c) => winders(v, n, c, "L"),
+  uwinder: (v, n, c) => winders(v, n, c, "U"),
+  spiral,
+};
+
+export const CALC_TYPES = Object.keys(BUILDERS);
 
 // ─── Choosing the number of risers ───────────────────────────────────────────
 
@@ -276,9 +297,7 @@ function score(r, code) {
 }
 
 function better(a, b) {
-  for (let i = 0; i < a.length; i++) {
-    if (Math.abs(a[i] - b[i]) > 1e-9) return a[i] < b[i];
-  }
+  for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 1e-9) return a[i] < b[i];
   return false;
 }
 
@@ -295,10 +314,9 @@ function bestRiserCount(type, v, code) {
   return best;
 }
 
-// ─── Recommendations ─────────────────────────────────────────────────────────
+// ─── Recommendations ({ key, p } — rendered by the UI) ───────────────────────
 
-/** Going range [min, max] that satisfies going, formula and pitch limits for a riser R. */
-function goingRange(R, code, { goingMin } = {}) {
+function goingRange(R, code, goingMin) {
   let lo = goingMin ?? code.going?.min ?? 0;
   let hi = code.going?.max ?? Infinity;
   if (code.formula) {
@@ -314,133 +332,133 @@ function riserOk(R, code, riserMax) {
   return (code.riser?.min == null || R >= code.riser.min - EPS) && (max == null || R <= max + EPS);
 }
 
-/** For flights whose total plan length is `treadsFor(n) × G`, list compliant length ranges. */
-function lengthOptions(rise, code, treadsFor, nMin = 2) {
+/** Compliant plan-length ranges when the plan length is `treadsFor(n) × G`. */
+function lengthOptions(rise, code, treadsFor, nMin = 2, goingMin) {
   const opts = [];
   for (let n = nMin; n <= 60; n++) {
     const R = rise / n;
     if (!riserOk(R, code)) continue;
-    const g = goingRange(R, code);
+    const g = goingRange(R, code, goingMin);
     if (!g) continue;
     const t = treadsFor(n);
     if (t < 1) continue;
-    opts.push({ n, R, gLo: g[0], gHi: g[1], lo: t * g[0], hi: Number.isFinite(g[1]) ? t * g[1] : Infinity });
+    opts.push({ n, R, gLo: g[0], gHi: g[1], lo: t * g[0], hi: t * g[1] });
   }
   return opts;
 }
 
-function describeOptions(opts, current, what) {
-  if (!opts.length) return [`No riser count gives compliant steps for this rise with ${what}.`];
-  // closest options to the current length
+function optionRecs(opts, current, what) {
+  if (!opts.length) return [{ key: "recNoSteps" }];
   const dist = o => (current < o.lo ? o.lo - current : current > o.hi ? current - o.hi : 0);
-  const pick = [...opts].sort((a, b) => dist(a) - dist(b)).slice(0, 2);
-  const range = (lo, hi) => (Number.isFinite(hi) ? `${fmt(Math.ceil(lo), 0)}–${fmt(Math.floor(hi), 0)}` : `≥ ${fmt(Math.ceil(lo), 0)}`);
-  return pick.map(o =>
-    `${o.n} risers of ${fmt(o.R)} mm → ${what} ${range(o.lo, o.hi)} mm (going ${range(o.gLo, o.gHi)} mm)`);
+  return [...opts].sort((a, b) => dist(a) - dist(b)).slice(0, 2)
+    .map(o => ({ key: "recLength", p: { ...o, what, current } }));
 }
 
-function buildRecommendations(r, code, v) {
-  if (!r) return [];
-  const recs = [];
-  const failed = id => r.checks.some(c => c.id === id && !c.pass && c.level === "required");
-  const stepProblem = ["riser", "going", "formula", "formula2", "pitch"].some(failed);
-
-  if (stepProblem && r.type === "straight") {
-    recs.push(...describeOptions(lengthOptions(r.totalRise, code, n => n - 1), r.totalRun, "total going"));
-  } else if (stepProblem && r.type === "lshaped") {
-    recs.push(...describeOptions(lengthOptions(r.totalRise, code, n => n - 2, 4), r.run1 + r.run2, "flight 1 + flight 2 going"));
-  } else if (stepProblem && r.type === "ushaped") {
-    recs.push(...describeOptions(lengthOptions(r.totalRise, code, n => Math.ceil((n - 2) / 2), 4), r.flightRun, "flight going"));
-  }
-
-  if (r.type === "spiral" && !r.ok) {
-    const wc = r.checks.find(c => c.id === "width");
-    const width = Math.max(r.stairWidth, wc?.min ?? 0);
-    if (failed("width")) recs.push(`Increase tread width to ≥ ${fmt(Math.ceil(wc.min), 0)} mm.`);
-    const d = minSpiralDiameter(r.totalRise, width, code);
-    if (d) recs.push(`With ${fmt(Math.ceil(width), 0)} mm treads the smallest compliant outer diameter is ≈ ${fmt(Math.ceil(d / 10) * 10, 0)} mm.`);
-    else recs.push("No spiral geometry satisfies this code for the given rise — consider another stair type.");
-  } else if (failed("width")) {
-    const c = r.checks.find(c => c.id === "width");
-    recs.push(`Increase clear width to ≥ ${fmt(c.min, 0)} mm.`);
-  }
-
-  if (failed("landing")) {
-    const c = r.checks.find(c => c.id === "landing");
-    recs.push(`Increase landing depth to ≥ ${fmt(c.min, 0)} mm.`);
-  }
-
-  if (r.checks.some(c => c.id.startsWith("flightRis") && !c.pass)) {
-    recs.push(r.type === "straight"
-      ? "Flight is too high for one run — add an intermediate landing (use an L- or U-shaped stair, or split the flight)."
-      : "Move risers between the flights so each flight stays within the limit (adjust the flight goings).");
-  }
-
-  if (v.numStepsOverride) {
-    const auto = bestRiserCount(r.type, { ...v, numStepsOverride: null }, code);
-    if (auto && auto.ok && auto.nSteps !== r.nSteps) {
-      recs.push(`Automatic selection would use ${auto.nSteps} risers (${fmt(auto.riser)} mm), which complies.`);
-    }
-  }
-  return recs;
-}
-
-/** Minimum outer diameter for a spiral that satisfies going and headroom with the current width. */
-function minSpiralDiameter(totalRise, w, code) {
+function minSpiralDiameter(totalRise, w, T, code) {
   const sp = code.spiral ?? {};
-  const H = spiralHeadroom(code) + TREAD_THICKNESS;
+  const H = spiralHeadroom(code) + T;
   let best = null;
   for (let n = 3; n <= 60; n++) {
     const R = totalRise / n;
     if (!riserOk(R, code, sp.riserMax)) continue;
-    const g = goingRange(R, code, { goingMin: sp.goingMin });
+    const g = goingRange(R, code, sp.goingMin);
     if (!g) continue;
-    const thetaMax = 2 * Math.PI * R / H;           // radians, from headroom
-    const rwMin = g[0] / thetaMax;                  // walkline radius needed
-    const off = sp.walklineOffset;
-    const innerR = Math.max(40, off != null ? rwMin - Math.min(off, w) : rwMin - w / 2);
-    if (sp.walklineRadiusMax != null && innerR + (off != null ? Math.min(off, w) : w / 2) > sp.walklineRadiusMax) continue;
+    const rwMin = g[0] / (2 * Math.PI * R / H);
+    const off = sp.walklineOffset != null ? Math.min(sp.walklineOffset, w) : w / 2;
+    const innerR = Math.max(40, rwMin - off);
+    if (sp.walklineRadiusMax != null && innerR + off > sp.walklineRadiusMax) continue;
     const D = 2 * (innerR + w);
     if (best == null || D < best) best = D;
   }
   return best;
 }
 
+function buildRecommendations(r, code, v) {
+  const recs = [];
+  const failed = id => r.checks.some(c => c.id === id && !c.pass && c.level === "required");
+  const get = id => r.checks.find(c => c.id === id);
+  const stepProblem = ["riser", "going", "formula", "formula2", "pitch"].some(failed);
+
+  if (stepProblem) {
+    switch (r.type) {
+      case "straight": recs.push(...optionRecs(lengthOptions(r.totalRise, code, n => n - 1), r.totalRun, "totalGoing")); break;
+      case "straightLanding":
+      case "lshaped": recs.push(...optionRecs(lengthOptions(r.totalRise, code, n => n - 2, 4), r.run1 + r.run2, "bothFlights")); break;
+      case "ushaped": recs.push(...optionRecs(lengthOptions(r.totalRise, code, n => Math.ceil((n - 2) / 2), 4), r.flightRun, "flightGoing")); break;
+      case "lwinder":
+      case "uwinder": recs.push(...optionRecs(lengthOptions(r.totalRise, code, n => n - 1, 4, code.winder?.goingMin), r.walklineLength, "walkline")); break;
+      default: break;
+    }
+  }
+
+  if (r.type === "spiral" && !r.ok) {
+    const wc = get("width");
+    const width = Math.max(r.stairWidth, wc?.min ?? 0);
+    if (failed("width")) recs.push({ key: "recWidth", p: { min: wc.min } });
+    const d = minSpiralDiameter(r.totalRise, width, v.treadThickness, code);
+    recs.push(d ? { key: "recSpiralDiameter", p: { width, d: Math.ceil(d / 10) * 10 } } : { key: "recSpiralNone" });
+  } else if (failed("width")) {
+    recs.push({ key: "recWidth", p: { min: get("width").min } });
+  }
+
+  if (failed("landing")) recs.push({ key: "recLanding", p: { min: get("landing").min } });
+  if (failed("innerGoing") || failed("narrowEnd")) recs.push({ key: "recWinderTaper" });
+  if (failed("openGap")) recs.push({ key: "recOpenGap", p: { t: r.riser - get("openGap").max } });
+  if (failed("overlap")) recs.push({ key: "recOverlap", p: { min: get("overlap").min } });
+  if (failed("nosing")) recs.push({ key: "recNosing", p: { min: get("nosing").min, max: get("nosing").max } });
+
+  if (r.checks.some(c => c.id.startsWith("flightRis") && !c.pass && c.level === "required")) {
+    recs.push({ key: ["straight", "lwinder", "uwinder", "spiral"].includes(r.type) ? "recAddLanding" : "recRebalance" });
+  }
+
+  if (v.numStepsOverride) {
+    const auto = bestRiserCount(r.type, { ...v, numStepsOverride: null }, code);
+    if (auto && auto.ok && auto.nSteps !== r.nSteps) recs.push({ key: "recAuto", p: { n: auto.nSteps, R: auto.riser } });
+  }
+  return recs;
+}
+
 // ─── Public API ──────────────────────────────────────────────────────────────
 
 /**
- * Compute a staircase. Returns { result, errors }.
- * result is null when inputs are invalid or the geometry is impossible.
+ * Compute a staircase.
+ *   type: calculation type (see CALC_TYPES)
+ *   raw: input strings for that type; details: shared detail inputs; units: "mm" | "in"
+ *   options: { hand: "right" | "left" }
+ * Returns { result, errors }. result is null when inputs are invalid or the geometry is impossible.
  */
-export function calculate(type, rawInputs, code) {
-  const { values, errors } = parseInputs(type, rawInputs);
-  if (Object.keys(errors).length) return { result: null, errors };
+export function calculate(type, raw, code, { details = {}, units = "mm", hand = "right" } = {}) {
   const build = BUILDERS[type];
   if (!build) return { result: null, errors: {} };
+  const { values: v, errors } = parseInputs(type, raw, details, units);
+  if (Object.keys(errors).length) return { result: null, errors };
 
-  if (type === "spiral" && values.diameter / 2 - values.stairWidth < 40) {
-    return { result: null, errors: { stairWidth: "Too wide for the diameter (column < 80 mm)" } };
-  }
+  v.measuredRise = v.totalRise;
+  v.totalRise = v.totalRise - v.finishBelow + v.finishAbove;
+  if (v.totalRise < 300) return { result: null, errors: { totalRise: { code: "finish" } } };
+  if (type === "spiral" && v.diameter / 2 - v.stairWidth < 40) return { result: null, errors: { stairWidth: { code: "spiralWidth" } } };
+  if ((type === "lwinder" || type === "uwinder") && v.overall1 < v.stairWidth + 100) return { result: null, errors: { overall1: { code: "winderSize" } } };
+  if (type === "lwinder" && v.overall2 < v.stairWidth + 100) return { result: null, errors: { overall2: { code: "winderSize" } } };
 
   let r;
-  if (values.numStepsOverride) {
-    r = build(values, values.numStepsOverride, code);
-    if (!r) return { result: null, errors: { numStepsOverride: type === "straight" ? "Too few" : "Need at least 4" } };
+  if (v.numStepsOverride) {
+    r = build(v, v.numStepsOverride, code);
+    if (!r) return { result: null, errors: { numStepsOverride: { code: "tooFew" } } };
     r.autoSteps = false;
   } else {
-    r = bestRiserCount(type, values, code);
+    r = bestRiserCount(type, v, code);
     if (!r) return { result: null, errors: {} };
     r.autoSteps = true;
   }
-  r.recommendations = buildRecommendations(r, code, values);
+  r.hand = hand;
+  r.recommendations = buildRecommendations(r, code, v);
   r.verify = [
-    ...(type !== "spiral" ? [`Headroom ≥ ${fmt(code.headroomMin, 0)} mm above the pitch line along the whole stair`] : []),
+    ...(type !== "spiral" ? [{ key: "verifyHeadroom", p: { h: code.headroomMin } }] : []),
     ...(code.verify ?? []),
   ];
   return { result: r, errors: {} };
 }
 
-/** Backwards-compatible helper: returns only the result. */
-export function compute(type, rawInputs, code) {
-  return calculate(type, rawInputs, code).result;
+export function compute(type, raw, code, opts) {
+  return calculate(type, raw, code, opts).result;
 }
