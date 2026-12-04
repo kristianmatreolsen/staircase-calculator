@@ -1,0 +1,33 @@
+# Dependabot opens pull requests for dependency updates and security fixes.
+# Every PR runs the full check (unit tests, build, browser tests) before it can be merged.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Oslo
+    open-pull-requests-limit: 5
+    groups:
+      # one PR for all minor and patch updates of build and test tools
+      dev-dependencies:
+        dependency-type: development
+        update-types: [minor, patch]
+      # one PR for minor and patch updates of React and three.js
+      runtime-dependencies:
+        dependency-type: production
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Oslo
+    commit-message:
+      prefix: "ci"
