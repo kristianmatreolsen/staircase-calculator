@@ -27,13 +27,16 @@ const F = {
   finishAbove:      { kind: LEN, min: -500, max: 500, optional: true, default: 0 },
   treadThickness:   { kind: LEN, min: 15, max: 150, optional: true, default: 40 },
   nosing:           { kind: LEN, min: 0, max: 60, optional: true, default: 20 },
+  handrailHeight:   { kind: LEN, min: 500, max: 1500, optional: true, default: 900 },
+  guardHeight:      { kind: LEN, min: 500, max: 2000, optional: true, default: 1100 },
+  guardGap:         { kind: LEN, min: 10, max: 400, optional: true, default: 100 },
 };
 
 const field = (key) => ({ key, ...F[key] });
 
 /** Fields per calculation type (in form order). */
 export const FIELDS = {
-  straight:        ["totalRise", "totalRun", "stairWidth", "floorThickness", "numStepsOverride"].map(field),
+  straight:        ["totalRise", "totalRun", "stairWidth", "numStepsOverride"].map(field),
   straightLanding: ["totalRise", "run1", "landingDepth", "run2", "stairWidth", "numStepsOverride"].map(field),
   lshaped:         ["totalRise", "run1", "run2", "stairWidth", "landingDepth", "numStepsOverride"].map(field),
   lwinder:         ["totalRise", "overall1", "overall2", "stairWidth", "numStepsOverride"].map(field),
@@ -43,11 +46,11 @@ export const FIELDS = {
 };
 
 /** Fields shared by all types (floor finishes and tread details). */
-export const DETAIL_FIELDS = ["finishBelow", "finishAbove", "treadThickness", "nosing"].map(field);
+export const DETAIL_FIELDS = ["finishBelow", "finishAbove", "floorThickness", "treadThickness", "nosing", "handrailHeight", "guardHeight", "guardGap"].map(field);
 
 /** Default values in millimetres. Each design complies with TEK17 (inside dwelling). */
 export const DEFAULT_INPUTS = {
-  straight:        { totalRise: "2700", totalRun: "3640", stairWidth: "900", floorThickness: "250", numStepsOverride: "" },
+  straight:        { totalRise: "2700", totalRun: "3640", stairWidth: "900", numStepsOverride: "" },
   straightLanding: { totalRise: "3600", run1: "2340", landingDepth: "1800", run2: "2340", stairWidth: "900", numStepsOverride: "" },
   lshaped:         { totalRise: "2700", run1: "2080", run2: "1300", stairWidth: "900", landingDepth: "900", numStepsOverride: "" },
   lwinder:         { totalRise: "2700", overall1: "2700", overall2: "2030", stairWidth: "900", numStepsOverride: "" },
@@ -56,7 +59,7 @@ export const DEFAULT_INPUTS = {
   spiral:          { totalRise: "2700", diameter: "2000", stairWidth: "900", degPerStep: "", numStepsOverride: "" },
 };
 
-export const DEFAULT_DETAILS = { finishBelow: "", finishAbove: "", treadThickness: "", nosing: "", risers: "closed" };
+export const DEFAULT_DETAILS = { finishBelow: "", finishAbove: "", floorThickness: "", treadThickness: "", nosing: "", handrailHeight: "", guardHeight: "", guardGap: "", risers: "closed" };
 
 /** Every length field key (for unit conversion of stored strings). */
 export const LENGTH_KEYS = new Set(Object.entries(F).filter(([, f]) => f.kind === LEN).map(([k]) => k));

@@ -35,7 +35,7 @@ function stepChecks(R, G, code, { riserMax, goingMin, goingLabel = "going" } = {
   const ref = code.references ?? {};
   const out = [
     check("riser", R, "length", code.riser?.min, riserMax ?? code.riser?.max, { source: ref.riser }),
-    check("going", G, "length", goingMin ?? code.going?.min, code.going?.max, { source: ref.going, label: goingLabel }),
+    check("going", G, "length", goingMin ?? code.going?.min, code.going?.max, { source: ref.going, label: goingLabel, level: code.levels?.going }),
   ];
   if (code.formula) out.push(check("formula", 2 * R + G, "length", code.formula.min, code.formula.max, { source: ref.formula }));
   if (code.pitchMax) out.push(check("pitch", Math.atan2(R, G) * DEG, "angle", null, code.pitchMax, { source: ref.pitch }));
@@ -60,20 +60,27 @@ function widthCheck(width, code, extra = 0) {
 
 function landingCheck(depth, width, code, straightRun = false) {
   const min = Math.max(width, code.landingMin ?? 0, straightRun ? code.straightLandingMin ?? 0 : 0);
-  return check("landing", depth, "length", min, null, { source: code.references?.landing });
+  return check("landing", depth, "length", min, null, { source: code.references?.landing, level: code.levels?.landing });
 }
 
 /** Open risers and nosing projection. */
-function detailChecks(v, R, G, code) {
+function detailChecks(v, R, G, code, spiral = false) {
   const ref = code.references ?? {};
   const out = [];
   if (v.risers === "open") {
     const o = code.openRisers ?? {};
     const exempt = o.exemptRise != null && v.totalRise <= o.exemptRise;
-    if (!exempt) out.push(check("openGap", R - v.treadThickness, "length", null, o.maxGap, { source: ref.openRisers }));
+    if (!exempt && !(spiral && code.spiral?.openRisersExempt)) out.push(check("openGap", R - v.treadThickness, "length", null, o.maxGap, { source: ref.openRisers }));
     out.push(check("overlap", v.nosing, "length", o.minNosing, null, { source: ref.openRisers, level: o.nosingLevel }));
   } else if (code.nosing && (code.nosing.whenGoingBelow == null || G < code.nosing.whenGoingBelow - EPS)) {
-    out.push(check("nosing", v.nosing, "length", code.nosing.min, code.nosing.max, { source: ref.nosing }));
+    if (code.nosing.goingPlusMin != null) out.push(check("nosingSum", G + v.nosing, "length", code.nosing.goingPlusMin, null, { source: ref.nosing }));
+    else out.push(check("nosing", v.nosing, "length", code.nosing.min, code.nosing.max, { source: ref.nosing }));
+  }
+  // handrails and guards
+  if (code.handrail) out.push(check("handrail", v.handrailHeight, "length", code.handrail.min, code.handrail.max, { source: ref.handrail, level: code.levels?.handrail }));
+  if (code.guard) {
+    out.push(check("guardHeight", v.guardHeight, "length", code.guard.min, null, { source: ref.guard, level: code.levels?.guard }));
+    out.push(check("guardGap", v.guardGap, "length", null, code.guard.maxGap, { source: ref.guardGap, level: code.levels?.guardGap }));
   }
   return out;
 }
@@ -92,8 +99,24 @@ function finish(r, code, v) {
   r.measuredRise = v.measuredRise;
   r.finishBelow = v.finishBelow;
   r.finishAbove = v.finishAbove;
+  r.floorThickness = v.floorThickness;
+  r.handrailHeight = v.handrailHeight;
+  r.guardHeight = v.guardHeight;
+  r.guardGap = v.guardGap;
+  // Stairwell opening: any tread or landing whose top is higher than this needs the
+  // upper floor to be open above it (headroom measured vertically above the nosing).
+  const h0 = r.totalRise - v.floorThickness - code.headroomMin;
+  r.openingHeight = h0;
+  if (r.treadHeights) {
+    // the pitch line over tread k rises to the next nosing, (k + 1)·R, at its back edge
+    const i = r.treadHeights.findIndex(h => h + r.riser > h0 + EPS);
+    r.openingFromTread = i >= 0 ? i + 1 : null;
+  }
+  r.landingInOpening = r.landingHeight != null && r.landingHeight > h0 + EPS;
   return r;
 }
+
+const heights = (from, count, R) => [...Array(Math.max(0, count))].map((_, i) => (from + i) * R);
 
 // ─── Geometry per stair type (for a given riser count n) ─────────────────────
 
@@ -110,7 +133,7 @@ function straight(v, n, code) {
     totalRise: rise, totalRun: run, stairWidth: w, floorThickness: floorT,
     stringer: Math.hypot(rise, run + G),
     openingStart, openingLength: run - openingStart,
-    footprint: { x: run, z: w },
+    footprint: { x: run, z: w }, treadHeights: heights(1, treads, R),
   };
   r.checks = [...stepChecks(R, G, code), widthCheck(w, code), ...flightChecks([n], R, code), ...detailChecks(v, R, G, code)];
   return finish(r, code, v);
@@ -134,6 +157,7 @@ function twoFlights(v, n, code, layout) {
     stepsF1: n1, stepsF2: n2, treads1: t1, treads2: t2,
     totalRise: rise, run1, run2, stairWidth: w, landingDepth: L, landingHeight: n1 * R,
     footprint: isStraight ? { x: run1 + L + run2, z: w } : { x: run1 + L, z: w + run2 },
+    treadHeights: [...heights(1, t1, R), ...heights(n1 + 1, t2, R)],
   };
   r.checks = [
     ...stepChecks(R, Math.min(g1, g2), code, { goingLabel: "goingShortest" }),
@@ -163,7 +187,7 @@ function ushaped(v, n, code) {
     stepsF1: n1, stepsF2: n2, treads1: t1, treads2: t2,
     run1: t1 * G, run2: t2 * G,
     totalRise: rise, flightRun, stairWidth: w, landingDepth: L, wellGap: gap, landingHeight: n1 * R,
-    footprint: { x: flightRun + L, z: 2 * w + gap },
+    footprint: { x: flightRun + L, z: 2 * w + gap }, treadHeights: [...heights(1, t1, R), ...heights(n1 + 1, t2, R)],
   };
   r.checks = [
     ...stepChecks(R, G, code), widthCheck(w, code), landingCheck(L, w, code),
@@ -196,6 +220,7 @@ function winders(v, n, code, layout) {
     totalRise: rise, stairWidth: w, overall1: v.overall1, overall2: isL ? v.overall2 : 2 * w + v.wellGap,
     wellGap: isL ? 0 : v.wellGap, winder: sol, walklineLength: sol.walkLength,
     footprint: isL ? { x: v.overall1, z: v.overall2 } : { x: v.overall1, z: 2 * w + v.wellGap },
+    treadHeights: heights(1, n - 1, R),
   };
   r.checks = [
     ...stepChecks(R, G, code, { goingMin: wc.goingMin, goingLabel: "goingWalkline" }),
@@ -263,7 +288,7 @@ function spiral(v, n, code) {
     sp.walklineRadiusMax != null ? check("walklineRadius", rw, "length", null, sp.walklineRadiusMax, { source: ref.spiral }) : null,
     check("headroomTurn", headroom, "length", headroomMin, null, { source: ref.spiral ?? ref.headroom }),
     ...flightChecks([n], R, code),
-    ...detailChecks(v, R, G, code),
+    ...detailChecks(v, R, G, code, true),
   ];
   return finish(r, code, v);
 }
@@ -406,6 +431,10 @@ function buildRecommendations(r, code, v) {
   if (failed("openGap")) recs.push({ key: "recOpenGap", p: { t: r.riser - get("openGap").max } });
   if (failed("overlap")) recs.push({ key: "recOverlap", p: { min: get("overlap").min } });
   if (failed("nosing")) recs.push({ key: "recNosing", p: { min: get("nosing").min, max: get("nosing").max } });
+  if (failed("nosingSum")) recs.push({ key: "recNosingSum", p: { min: get("nosingSum").min - r.going } });
+  if (failed("handrail")) recs.push({ key: "recHandrail", p: { min: get("handrail").min, max: get("handrail").max } });
+  if (failed("guardHeight")) recs.push({ key: "recGuard", p: { min: get("guardHeight").min } });
+  if (failed("guardGap")) recs.push({ key: "recGuardGap", p: { max: get("guardGap").max } });
 
   if (r.checks.some(c => c.id.startsWith("flightRis") && !c.pass && c.level === "required")) {
     recs.push({ key: ["straight", "lwinder", "uwinder", "spiral"].includes(r.type) ? "recAddLanding" : "recRebalance" });
