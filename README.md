@@ -6,6 +6,7 @@
 
 [![Build and deploy](https://github.com/kristianmatreolsen/staircase-calculator/actions/workflows/gh-pages.yml/badge.svg)](https://github.com/kristianmatreolsen/staircase-calculator/actions/workflows/gh-pages.yml)
 ![Version](https://img.shields.io/badge/version-2.2.0-4fa8ef)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3ccb7f)](LICENSE)
 ![React](https://img.shields.io/badge/React-18-61dafb?logo=react&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-8-646cff?logo=vite&logoColor=white)
 ![Three.js](https://img.shields.io/badge/Three.js-0.160-000000?logo=threedotjs&logoColor=white)
@@ -200,3 +201,7 @@ public/og-image.png           # Preview image for shared links
 ```
 
 Screenshots in this README are in [`docs/screenshots/`](docs/screenshots/).
+
+## License
+
+[MIT](LICENSE) — free to use, change and share, including commercially, as long as the copyright notice is kept. The building-code values are a planning aid; always check the regulations that apply to your project.
