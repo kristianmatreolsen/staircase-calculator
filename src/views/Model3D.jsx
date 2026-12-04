@@ -9,7 +9,7 @@ import { useI18n } from "../i18n.js";
 const RISER_T = 18;    // riser board thickness
 const STRINGER_T = 40; // stringer thickness
 const SLAB_T = 200;    // floor slab / landing thickness
-const RAIL_H = 900;    // handrail height above the nosing line
+let RAIL_H = 900;      // handrail height above the nosing line (set from the result before each build)
 
 const BG = { dark: 0x0b1622, light: 0xe9eef3 };
 const GRID = { dark: [0x2b4866, 0x132538], light: [0xb3c1cf, 0xdde4eb] }; // [major, minor]
@@ -448,6 +448,7 @@ export default function Model3D({ result, captureRef, theme = "dark" }) {
     if (!result) return;
     const build = BUILDERS[result.type];
     if (!build) return;
+    RAIL_H = result.handrailHeight ?? 900;
     const d = { T: result.treadThickness ?? 40, nosing: result.nosing ?? 20, open: result.risers === "open" };
     const { mesh, dims } = build(result, c.mats, d, v => L(v));
 

@@ -23,6 +23,7 @@ function metricsFor(r, t, L) {
     [t("m_treads"), r.treads],
   ];
   if (Math.abs(r.measuredRise - r.totalRise) > 0.05) list.push([t("m_finishedRise"), L(r.totalRise, { digits: 1 }), true]);
+  if (r.type !== "spiral" && r.type !== "straight") list.push([t("m_openFrom"), r.openingFromTread ? t("m_openFromVal", { n: r.openingFromTread }) : t("m_none")]);
   switch (r.type) {
     case "straight":
       list.push([t("m_pitchLine"), L(r.stringer)], [t("m_opening"), r.openingLength > 0 ? L(Math.ceil(r.openingLength / 10) * 10) : t("m_none")]);
